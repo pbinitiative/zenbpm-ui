@@ -32,7 +32,8 @@ export async function startProcessInstance(
 
   if (variables !== undefined) {
     await dialog.locator('.monaco-editor').first().click();
-    await page.keyboard.press('Control+a');
+    // Control+a moves to the start of the line on macOS, where Meta+a selects all
+    await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.press('Delete');
     // inserted in one piece, so that the editor closes no bracket or quote of its own
     await page.keyboard.insertText(variables);

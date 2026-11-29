@@ -104,9 +104,11 @@ API responses, without changing the model through private editor services.
 ## Known backend limitation
 
 A root timer start event with **Duration** currently returns HTTP 500 with
-`missing processInstanceKey for timer start event with duration`. Its deployment
-scenario is an explicit expected failure against the intended HTTP 400 validation
-contract. Design and properties tests still run normally. Update the local `test.fail` annotation and the deployment expectation in
+`missing processInstanceKey for timer start event with duration`. The panel
+offers no duration there, so the scenario reaches the designer by XML import,
+as a model drawn elsewhere would. Its deployment scenario is an explicit
+expected failure against the intended HTTP 400 validation contract. Design and
+properties tests still run normally. Update the local `test.fail` annotation and the deployment expectation in
 `start_event/start_event_design.spec.ts` when the backend implements or validates
 this case.
 

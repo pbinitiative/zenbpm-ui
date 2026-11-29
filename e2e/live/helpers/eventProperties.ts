@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 import { currentProcessId } from './processDesigner';
 import { entry, fillEntry, openGroup } from './propertiesPanel';
@@ -38,10 +38,29 @@ export async function editEscalationReference(page: Page): Promise<void> {
   await fillEntry(page, 'escalationCode', 'E2E_CODE');
 }
 
-export async function editTimer(page: Page, definition: string, value: string): Promise<void> {
+/** The timer types the panel offers on a timer event. */
+export const TIMER_TYPES = ['<none>', 'Date', 'Duration', 'Cycle'];
+
+/**
+ * The timer types the panel offers on the start event of a process: the engine
+ * takes no duration there, so none is offered unless the model carries one.
+ */
+export const PROCESS_START_TIMER_TYPES = ['<none>', 'Date', 'Cycle'];
+
+/** The select of the timer type; the timer group has to be open. */
+export function timerType(page: Page): Locator {
+  return entry(page, 'timerEventDefinitionType').getByRole('combobox');
+}
+
+export async function editTimer(
+  page: Page,
+  definition: string,
+  value: string,
+  offeredTypes: readonly string[] = TIMER_TYPES,
+): Promise<void> {
   await openGroup(page, 'timer');
-  const timer = entry(page, 'timerEventDefinitionType').getByRole('combobox');
-  await expect(timer.locator('option')).toHaveText(['<none>', 'Date', 'Duration', 'Cycle']);
+  const timer = timerType(page);
+  await expect(timer.locator('option')).toHaveText([...offeredTypes]);
   await timer.selectOption(definition);
   await fillEntry(page, 'timerEventDefinitionValue', value);
 }
