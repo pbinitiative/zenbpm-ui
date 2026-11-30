@@ -16,7 +16,8 @@ test.describe('Process Designer — Timer value as a static value or a FEEL expr
 
     await selectTimer(page, LITERAL_TIMER);
     await expect(timerType(page)).toHaveValue('timeDuration');
-    await expect(timerType(page).locator('option')).toHaveText(['<none>', 'Date', 'Duration', 'Cycle']);
+    // no cycle on a catch event: its token goes on with the first occurrence
+    await expect(timerType(page).locator('option')).toHaveText(['<none>', 'Date', 'Duration']);
     await expect(staticValue(page)).toHaveValue('PT15M');
     await expect(feelValue(page)).toHaveCount(0);
     await expect(valueEntry(page).getByTitle(FEEL_ON, { exact: true })).toBeVisible();

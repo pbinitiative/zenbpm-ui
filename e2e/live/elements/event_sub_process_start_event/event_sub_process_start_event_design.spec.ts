@@ -27,6 +27,9 @@ import {
     editEscalationReference,
     editTimer,
     editTimerExpression,
+    timerType,
+    ONE_SHOT_TIMER_TYPES,
+    TIMER_TYPES,
 } from '../../helpers/eventProperties';
 import {expectXmlElements, expectEventDefinitions, expectTimerValue, expectValidBpmnXml} from '../../helpers/bpmnAssertions';
 import {deployProcess, expectDeploymentSaved} from '../../helpers/processDeployment';
@@ -126,7 +129,7 @@ test.describe('Timer start event — timeDuration — interrupting', () => {
 
     test('shows, edits and persists properties through XML import', async ({page}) => {
         const editedId = await editEventSubProcessStartEventProperties(page);
-        await editTimer(page, 'timeDuration', 'PT1H');
+        await editTimer(page, 'timeDuration', 'PT1H', ONE_SHOT_TIMER_TYPES);
         await expectPropertyGroups(page, [...PROPERTY_GROUPS, 'timer']);
         const xml = await expectPropertiesRoundTrip(page, () => selectShape(page, editedId));
         expectMetadataXml(xml);
@@ -134,7 +137,7 @@ test.describe('Timer start event — timeDuration — interrupting', () => {
     });
 
     test('deploys the designed process and reads back its BPMN XML', async ({page}) => {
-        await editTimer(page, 'timeDuration', 'PT1H');
+        await editTimer(page, 'timeDuration', 'PT1H', ONE_SHOT_TIMER_TYPES);
         const xml = await downloadBpmnXml(page);
         await expectDesign(page, xml, ELEMENT_ID);
         const response = await deployProcess(page);
@@ -145,6 +148,27 @@ test.describe('Timer start event — timeDuration — interrupting', () => {
         await expectEventSubProcessStartEventXml(page, xml, id);
         await expectEventDefinitions(page, xml, id, ['timerEventDefinition']);
     }
+});
+
+// An interrupting start event ends the enclosing scope with the first
+// occurrence, so a cycle would not be repeated: the panel offers one only once
+// the event is non-interrupting.
+test.describe('Timer start event — timeCycle — interrupting', () => {
+    test.beforeEach(async ({page}) => {
+        await createEventSubprocessStartDiagram(page);
+        await selectShape(page, ELEMENT_ID);
+        await changeElement(page, 'Timer start event');
+    });
+
+    test('offers a cycle only on a non-interrupting start event', async ({page}) => {
+        await openGroup(page, 'timer');
+        await expect(timerType(page).locator('option')).toHaveText(ONE_SHOT_TIMER_TYPES);
+
+        await changeElement(page, 'Timer start event (non-interrupting)');
+        await selectShape(page, ELEMENT_ID);
+        await openGroup(page, 'timer');
+        await expect(timerType(page).locator('option')).toHaveText(TIMER_TYPES);
+    });
 });
 
 test.describe('Timer start event — timeDuration — non-interrupting', () => {

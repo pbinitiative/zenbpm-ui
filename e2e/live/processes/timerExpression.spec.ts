@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { appendElement, changeElement, createProcess, selectShape } from '../helpers/processDesigner.ts';
-import { editTimerExpression } from '../helpers/eventProperties.ts';
+import { ONE_SHOT_TIMER_TYPES, editTimerExpression } from '../helpers/eventProperties.ts';
 import { deployAndStartDesignedProcess } from '../helpers/listenerProcesses.ts';
 
 const TIMER_ID = 'Wait_until';
@@ -16,7 +16,7 @@ test('a timer whose date is a FEEL expression is due at the date a variable of t
   await appendElement(page, TIMER_ID, 'Append end event', 'End');
   await selectShape(page, TIMER_ID);
   await changeElement(page, 'Timer intermediate catch event');
-  await editTimerExpression(page, 'timeDate', 'dueAt');
+  await editTimerExpression(page, 'timeDate', 'dueAt', ONE_SHOT_TIMER_TYPES);
   const instanceKey = await deployAndStartDesignedProcess(page, '{"dueAt": "2099-11-30T14:30:00+01:00"}');
 
   await page.goto(`/process-instances/${instanceKey}?tab=events&eventType=timers`);
