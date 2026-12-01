@@ -42,8 +42,8 @@ importers:
         specifier: 0.3.1
         version: 0.3.1(bpmn-moddle@10.3.1)
       '@pbinitiative/zenbpm-js-properties-panel':
-        specifier: 0.6.0
-        version: 0.6.0(@bpmn-io/properties-panel@3.60.2)(bpmn-js-properties-panel@5.65.4(@bpmn-io/properties-panel@3.60.2)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@7.0.1)(zeebe-bpmn-moddle@1.16.0))(diagram-js@15.30.1))(bpmn-js@18.33.1)(bpmn-moddle@10.3.1)
+        specifier: 0.7.0
+        version: 0.7.0(@bpmn-io/properties-panel@3.60.2)(bpmn-js-properties-panel@5.65.4(@bpmn-io/properties-panel@3.60.2)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@7.0.1)(zeebe-bpmn-moddle@1.16.0))(diagram-js@15.30.1))(bpmn-js@18.33.1)(bpmn-moddle@10.3.1)
       '@tanstack/react-query':
         specifier: ^5.108.2
         version: 5.108.2(@types/react@19.3.0)(react@19.3.1)
@@ -1279,8 +1279,8 @@ packages:
     peerDependencies:
       bpmn-moddle: '>=7'
 
-  '@pbinitiative/zenbpm-js-properties-panel@0.6.0':
-    resolution: {integrity: sha512-y90Pydd6q99z+5goevnFAps6G8VfG4QJb9cO99nhDBdp8y/cXHgcI9teMj7OCOpubbHBvA6mektzlHvrOtEqgA==}
+  '@pbinitiative/zenbpm-js-properties-panel@0.7.0':
+    resolution: {integrity: sha512-Z6BX88Xm23eVIs9oz+UZkujMwmJ0GtUmKOUBxJW4avSM5odSV8QQZ1Vvm/bShkzHgELuKGIo3/a0m+qOysIOaA==}
     peerDependencies:
       '@bpmn-io/properties-panel': '>= 3.19'
       bpmn-js: '>= 11.5'
@@ -4745,7 +4745,7 @@ snapshots:
     dependencies:
       bpmn-moddle: 10.3.1
 
-  '@pbinitiative/zenbpm-js-properties-panel@0.6.0(@bpmn-io/properties-panel@3.60.2)(bpmn-js-properties-panel@5.65.4(@bpmn-io/properties-panel@3.60.2)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@7.0.1)(zeebe-bpmn-moddle@1.16.0))(diagram-js@15.30.1))(bpmn-js@18.33.1)(bpmn-moddle@10.3.1)':
+  '@pbinitiative/zenbpm-js-properties-panel@0.7.0(@bpmn-io/properties-panel@3.60.2)(bpmn-js-properties-panel@5.65.4(@bpmn-io/properties-panel@3.60.2)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@7.0.1)(zeebe-bpmn-moddle@1.16.0))(diagram-js@15.30.1))(bpmn-js@18.33.1)(bpmn-moddle@10.3.1)':
     dependencies:
       '@bpmn-io/properties-panel': 3.60.2
       '@pbinitiative/zenbpm-bpmn-moddle': 0.3.1(bpmn-moddle@10.3.1)
