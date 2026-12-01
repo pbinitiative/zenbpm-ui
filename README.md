@@ -70,11 +70,16 @@ runner.
 
 The dev environment redeploys itself after every `release-dev` run of the
 backend and of the UI, and a backend rollout takes the target down for a couple
-of minutes. Before the suite starts, `scripts/ci/wait-for-live-target.mjs`
-therefore waits (up to 20 minutes) until no `release-dev` run is queued or
-running in either repository and the target runs the commits those releases
-published. A reachable target that does not settle in time only produces a
-warning and the suite runs anyway.
+of minutes. Right before the suite starts, `scripts/ci/wait-for-live-target.mjs`
+therefore waits until no recent `release-dev` run is queued or running in
+either repository, the target runs the commits the last successful releases
+published (the backend from `/system/status`, the UI from the
+`zenbpm-build-commit` meta tag of its page) and the cluster is ready. It treats
+a release run older than 30 minutes as stuck and ignores it. When GitHub cannot
+be read, or a build carries no commit, the gate checks only what it can see. A
+reachable target that does not settle within 20 minutes only produces a
+warning and the suite runs anyway; a target that is still unreachable 5 minutes
+after that fails the job.
 
 At the beginning of every live run, Playwright deploys the BPMN and DMN fixtures
 used by the process scenarios. Their visible names share one

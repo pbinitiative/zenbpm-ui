@@ -9,38 +9,54 @@
 // both at once, the UI release finishes first and triggers the live suite,
 // and the slower backend release then lands in the middle of the run.
 //
-// The target counts as settled when, for several polls in a row:
-//   - `GET /system/status` answers and reports a healthy cluster,
+// The target counts as settled when, for several polls in a row that span a
+// fresh read of the release state:
+//   - `GET /system/status` answers, the backend node reports itself ready and
+//     no started cluster node is still initialising a partition,
 //   - the UI serves its page,
-//   - no `release-dev` run is queued or running for either repository, and
-//   - the target runs the commits that the latest successful `release-dev`
-//     runs published.
+//   - no recent `release-dev` run is queued or running for either repository,
+//     and
+//   - the target runs the commit that the last successful `release-dev` run
+//     published (or one of a later run that failed or was cancelled, which
+//     may have pushed its image before it stopped).
 //
-// Exit code 1 means the target is not reachable at all. A reachable target
-// that does not settle in time only produces a warning, so a stuck release or
-// a manual deployment cannot block the suite for good.
-
-import { pathToFileURL } from 'node:url';
+// A `release-dev` run that has been queued or running for longer than
+// STUCK_RELEASE_MS is reported as stuck and ignored: UI releases have hung in
+// the image build until GitHub cancelled them six hours later.
+//
+// Exit code 1 means the target was not reachable at the deadline and did not
+// come back within UNAVAILABLE_GRACE_MS. A reachable target that does not
+// settle in time only produces a warning, so a stuck release or a manual
+// deployment cannot block the suite for good. When the release state cannot
+// be read from GitHub, only the target itself is checked.
 
 const RELEASE_WORKFLOW = 'release-dev.yaml';
-const RELEASE_BRANCH = 'main';
+const RELEASE_RUNS = 20;
+const STUCK_RELEASE_MS = 30 * 60_000;
 const SHORT_COMMIT_LENGTH = 12;
 const REQUEST_TIMEOUT_MS = 10_000;
 const RELEASE_REFRESH_MS = 30_000;
 const PROGRESS_LOG_MS = 60_000;
+const UNAVAILABLE_GRACE_MS = 5 * 60_000;
+const UI_COMMIT_META = /<meta\s+name="zenbpm-build-commit"\s+content="([0-9a-f]+)"/i;
 
-function readSeconds(name, fallback) {
+function readPositive(name, fallback) {
   const raw = process.env[name]?.trim();
   if (!raw) return fallback;
   const value = Number(raw);
   if (!Number.isFinite(value) || value <= 0) {
-    throw new Error(`${name} must be a positive number of seconds.`);
+    throw new Error(`${name} must be a positive number.`);
   }
   return value;
 }
 
 function short(commit) {
   return commit.slice(0, SHORT_COMMIT_LENGTH);
+}
+
+/** Returns the commit id, or '' for a missing one or a placeholder such as "unknown". */
+function knownCommit(value) {
+  return typeof value === 'string' && /^[0-9a-f]+$/i.test(value) ? value : '';
 }
 
 async function fetchText(url, headers = {}) {
@@ -58,7 +74,7 @@ function describeError(error) {
  * Reads what the target runs right now.
  * `unavailable` is set when the target cannot serve the suite at all.
  */
-async function probeTarget(baseURL, bundleCache) {
+async function probeTarget(baseURL) {
   let status;
   try {
     const response = await fetchText(new URL('system/status', baseURL));
@@ -80,81 +96,88 @@ async function probeTarget(baseURL, bundleCache) {
     return { unavailable: `GET / did not return the UI page (status ${page.status})` };
   }
 
-  // A production build references its hashed bundles; the Vite dev server does not.
-  const bundlePaths = [...page.body.matchAll(/<script\b[^>]*\bsrc="(\/assets\/[^"]+\.js)"/g)]
-    .map(match => match[1]);
-  let uiBundle = null;
-  try {
-    const bundles = [];
-    for (const path of bundlePaths) {
-      if (!bundleCache.has(path)) {
-        const bundle = await fetchText(new URL(path, baseURL));
-        if (!bundle.ok) {
-          return { unavailable: `GET ${path} returned ${bundle.status}` };
-        }
-        bundleCache.set(path, bundle.body);
+  const unhealthy = [];
+  const health = status?.health;
+  if (health?.ok === false) {
+    const reasons = Array.isArray(health.reasons) && health.reasons.length > 0 ? `: ${health.reasons.join('; ')}` : '';
+    unhealthy.push(`backend node is not ready${reasons}`);
+  }
+  // `health` covers only the node that answered. A node that restarted in a
+  // rolling update reports itself as started while its partitions catch up.
+  for (const node of Object.values(status?.nodes ?? {})) {
+    if (node?.state === 'NodeStateError') unhealthy.push(`cluster node ${node.id} is in error`);
+    if (node?.state !== 'NodeStateStarted') continue;
+    for (const partition of Object.values(node.partitions ?? {})) {
+      if (partition?.state !== 'NodePartitionStateInitialized') {
+        unhealthy.push(`partition ${partition?.id} on node ${node.id} is ${partition?.state}`);
       }
-      bundles.push(bundleCache.get(path));
     }
-    if (bundles.length > 0) uiBundle = bundles.join('\n');
-  } catch (error) {
-    return { unavailable: `Loading the UI bundle failed: ${describeError(error)}` };
   }
 
-  const backendCommit = typeof status?.git?.commitId === 'string' ? status.git.commitId : '';
-  const health = status?.health;
-  const unhealthy = health && health.ok === false
-    ? `backend reports an unhealthy cluster${
-        Array.isArray(health.reasons) && health.reasons.length > 0 ? `: ${health.reasons.join('; ')}` : ''
-      }`
-    : null;
-
-  return { backendCommit, uiBundle, unhealthy };
+  return {
+    backendCommit: knownCommit(status?.git?.commitId),
+    // Builds from before the meta tag existed carry no commit in the page.
+    uiCommit: knownCommit(page.body.match(UI_COMMIT_META)?.[1]),
+    unhealthy,
+  };
 }
 
-/** Reads the latest `release-dev` run of a repository. */
-async function readLatestRelease(apiURL, repository, token) {
-  const url = `${apiURL}/repos/${repository}/actions/workflows/${RELEASE_WORKFLOW}/runs`
-    + `?branch=${RELEASE_BRANCH}&per_page=1`;
+/** Reads the active and the published `release-dev` runs of a repository. */
+async function readRelease(apiURL, credentials) {
+  const url = `${apiURL}/repos/${credentials.repository}/actions/workflows/${RELEASE_WORKFLOW}/runs`
+    + `?per_page=${RELEASE_RUNS}`;
   const headers = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
 
-  let response = await fetchText(url, token ? { ...headers, Authorization: `Bearer ${token}` } : headers);
-  if (token && (response.status === 401 || response.status === 403 || response.status === 404)) {
-    // The job token may not cover the other repository; public runs need no token.
-    response = await fetchText(url, headers);
+  let response;
+  if (credentials.token) {
+    response = await fetchText(url, { ...headers, Authorization: `Bearer ${credentials.token}` });
+    if (response.status === 401 || response.status === 403 || response.status === 404) {
+      // The job token may not cover the other repository; public runs need no token.
+      credentials.token = undefined;
+      response = undefined;
+    }
   }
+  response ??= await fetchText(url, headers);
   if (!response.ok) {
-    throw new Error(`GitHub returned ${response.status} for the ${RELEASE_WORKFLOW} runs of ${repository}`);
+    throw new Error(`GitHub returned ${response.status} for the ${RELEASE_WORKFLOW} runs of ${credentials.repository}`);
   }
 
-  const run = JSON.parse(response.body).workflow_runs?.[0];
-  if (!run) return { state: 'none' };
-  if (run.status !== 'completed') {
-    return { state: 'pending', commit: run.head_sha, status: run.status };
+  // Every ref may publish the `dev` image, and a re-run keeps its place in the
+  // list, so all recent runs count rather than the newest one on main.
+  const runs = JSON.parse(response.body).workflow_runs ?? [];
+  const now = Date.now();
+  const pending = [];
+  const stuck = [];
+  for (const run of runs) {
+    if (run.status === 'completed') continue;
+    const startedAt = Date.parse(run.run_started_at || run.created_at);
+    const entry = { id: run.id, commit: run.head_sha, status: run.status };
+    (now - startedAt > STUCK_RELEASE_MS ? stuck : pending).push(entry);
   }
-  // A failed or cancelled release publishes nothing, so the target keeps what it runs.
-  return run.conclusion === 'success' ? { state: 'published', commit: run.head_sha } : { state: 'none' };
+
+  const completed = runs
+    .filter(run => run.status === 'completed')
+    .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+  const lastSuccess = completed.findIndex(run => run.conclusion === 'success');
+  // Newest first, ending with the last successful run.
+  const published = lastSuccess === -1 ? [] : completed.slice(0, lastSuccess + 1).map(run => run.head_sha);
+
+  return { pending, stuck, published };
 }
 
 /** Lists why the reachable target is not settled yet; an empty list means it is. */
-export function unsettledReasons(target, releases) {
-  const reasons = [];
-  if (target.unhealthy) reasons.push(target.unhealthy);
+function unsettledReasons(target, releases) {
+  const reasons = [...target.unhealthy];
 
   for (const [component, release] of Object.entries(releases)) {
-    if (release.state === 'pending') {
-      reasons.push(`${component} ${RELEASE_WORKFLOW} run for ${short(release.commit)} is ${release.status}`);
-      continue;
+    for (const run of release.pending) {
+      reasons.push(`${component} ${RELEASE_WORKFLOW} run for ${short(run.commit)} is ${run.status}`);
     }
-    if (release.state !== 'published') continue;
+    if (release.pending.length > 0 || release.published.length === 0) continue;
 
-    if (component === 'backend') {
-      const deployed = target.backendCommit;
-      if (deployed && !release.commit.startsWith(deployed)) {
-        reasons.push(`backend runs ${deployed}, released is ${short(release.commit)}`);
-      }
-    } else if (target.uiBundle !== null && !target.uiBundle.includes(short(release.commit))) {
-      reasons.push(`UI does not run the released ${short(release.commit)} yet`);
+    const deployed = component === 'backend' ? target.backendCommit : target.uiCommit;
+    if (deployed && !release.published.some(commit => commit.startsWith(deployed))) {
+      reasons.push(`${component} runs ${deployed}, released is ${short(release.published.at(-1))}`);
     }
   }
   return reasons;
@@ -167,19 +190,21 @@ async function main() {
 
   const apiURL = (process.env.GITHUB_API_URL?.trim() || 'https://api.github.com').replace(/\/+$/, '');
   const token = process.env.GITHUB_TOKEN?.trim() || undefined;
-  const repositories = {
-    backend: process.env.LIVE_TARGET_BACKEND_REPOSITORY?.trim() || 'pbinitiative/zenbpm',
-    UI: process.env.GITHUB_REPOSITORY?.trim() || 'pbinitiative/zenbpm-ui',
+  const credentials = {
+    backend: { repository: process.env.LIVE_TARGET_BACKEND_REPOSITORY?.trim() || 'pbinitiative/zenbpm', token },
+    UI: { repository: process.env.GITHUB_REPOSITORY?.trim() || 'pbinitiative/zenbpm-ui', token },
   };
-  const timeoutMs = readSeconds('LIVE_TARGET_TIMEOUT_SECONDS', 20 * 60) * 1000;
-  const pollMs = readSeconds('LIVE_TARGET_POLL_SECONDS', 5) * 1000;
-  const stablePolls = Math.ceil(readSeconds('LIVE_TARGET_STABLE_POLLS', 6));
+  const timeoutMs = readPositive('LIVE_TARGET_TIMEOUT_SECONDS', 20 * 60) * 1000;
+  const pollMs = readPositive('LIVE_TARGET_POLL_SECONDS', 5) * 1000;
+  const stablePolls = Math.ceil(readPositive('LIVE_TARGET_STABLE_POLLS', 6));
 
   const started = Date.now();
-  const bundleCache = new Map();
-  const releases = { backend: { state: 'none' }, UI: { state: 'none' } };
+  const noRelease = { pending: [], stuck: [], published: [] };
+  const releases = { backend: noRelease, UI: noRelease };
   const releaseErrors = {};
+  const reportedStuck = new Set();
   let releasesReadAt = -Infinity;
+  let settledSince = null;
   let settledPolls = 0;
   let lastState = '';
   let lastLogAt = -Infinity;
@@ -187,41 +212,55 @@ async function main() {
   for (;;) {
     if (Date.now() - releasesReadAt >= RELEASE_REFRESH_MS) {
       releasesReadAt = Date.now();
-      for (const [component, repository] of Object.entries(repositories)) {
+      for (const [component, componentCredentials] of Object.entries(credentials)) {
         try {
-          releases[component] = await readLatestRelease(apiURL, repository, token);
+          releases[component] = await readRelease(apiURL, componentCredentials);
           delete releaseErrors[component];
         } catch (error) {
-          // Without the release state only the availability of the target is checked.
-          releases[component] = { state: 'none' };
+          // Keep the last known state: forgetting a running release would let
+          // the gate pass right before its rollout.
           const message = describeError(error);
           if (releaseErrors[component] !== message) {
             console.log(`::warning::Cannot read the ${component} dev release state: ${message}`);
           }
           releaseErrors[component] = message;
         }
+        for (const run of releases[component].stuck) {
+          if (reportedStuck.has(run.id)) continue;
+          reportedStuck.add(run.id);
+          console.log(
+            `::warning::Ignoring the ${component} ${RELEASE_WORKFLOW} run ${run.id} for ${short(run.commit)}: `
+            + `${run.status} for more than ${STUCK_RELEASE_MS / 60_000} minutes.`,
+          );
+        }
       }
     }
 
-    const target = await probeTarget(baseURL, bundleCache);
+    const target = await probeTarget(baseURL);
     const reasons = target.unavailable ? [target.unavailable] : unsettledReasons(target, releases);
 
     if (reasons.length === 0) {
+      settledSince ??= Date.now();
       settledPolls += 1;
-      if (settledPolls >= stablePolls) {
-        const ui = releases.UI.state === 'published' && target.uiBundle !== null
-          ? short(releases.UI.commit)
-          : 'unknown';
-        console.log(`Live test target is settled: backend ${target.backendCommit || 'unknown'}, UI ${ui}.`);
+      // The release state must have been read again while the target looked
+      // settled, or a release that started meanwhile would go unnoticed.
+      if (settledPolls >= stablePolls && releasesReadAt > settledSince) {
+        const describe = (commit, release) => commit || (release.published.length > 0 ? 'unknown' : 'not checked');
+        console.log(
+          `Live test target is settled: backend ${describe(target.backendCommit, releases.backend)}, `
+          + `UI ${describe(target.uiCommit, releases.UI)}.`,
+        );
         return 0;
       }
     } else {
+      settledSince = null;
       settledPolls = 0;
     }
 
+    const elapsedMs = Date.now() - started;
     const state = reasons.length === 0 ? 'settling' : reasons.join('; ');
     if (state !== lastState || Date.now() - lastLogAt >= PROGRESS_LOG_MS) {
-      const elapsed = Math.round((Date.now() - started) / 1000);
+      const elapsed = Math.round(elapsedMs / 1000);
       console.log(reasons.length === 0
         ? `[${elapsed}s] Target answers as expected; confirming that it stays that way.`
         : `[${elapsed}s] Waiting: ${state}`);
@@ -230,28 +269,30 @@ async function main() {
     }
 
     // A target that answers as expected only needs its remaining confirmation polls.
-    if (reasons.length > 0 && Date.now() - started >= timeoutMs) {
+    if (reasons.length > 0 && elapsedMs >= timeoutMs) {
       const minutes = Math.round(timeoutMs / 60_000);
-      if (target.unavailable) {
-        console.log(`::error::The live test target did not become ready within ${minutes} minutes: ${state}`);
+      if (!target.unavailable) {
+        console.log(
+          `::warning::The live test target did not settle within ${minutes} minutes (${state}). `
+          + 'Running the tests anyway; a deployment during the run can fail them.',
+        );
+        return 0;
+      }
+      // The deadline may fall into the downtime of the very rollout the gate waits for.
+      if (elapsedMs >= timeoutMs + UNAVAILABLE_GRACE_MS) {
+        const total = Math.round((timeoutMs + UNAVAILABLE_GRACE_MS) / 60_000);
+        console.log(`::error::The live test target did not become ready within ${total} minutes: ${state}`);
         return 1;
       }
-      console.log(
-        `::warning::The live test target did not settle within ${minutes} minutes (${state}). `
-        + 'Running the tests anyway; a deployment during the run can fail them.',
-      );
-      return 0;
     }
 
     await new Promise(resolve => setTimeout(resolve, pollMs));
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try {
-    process.exitCode = await main();
-  } catch (error) {
-    console.log(`::error::${describeError(error)}`);
-    process.exitCode = 1;
-  }
+try {
+  process.exitCode = await main();
+} catch (error) {
+  console.log(`::error::${describeError(error)}`);
+  process.exitCode = 1;
 }
