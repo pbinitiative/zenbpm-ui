@@ -11,6 +11,7 @@ on:
     branches: [main]
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -59,30 +60,19 @@ jobs:
               ;;
           esac
 
-      - name: Wait for live test target
+      # A backend or UI dev release that is still building or rolling out would
+      # restart the target in the middle of the run.
+      - name: Wait for a settled live test target
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           if ! getent hosts ui-dev.zen >/dev/null; then
             echo "::error::The VPN runner cannot resolve ui-dev.zen. Check its VPN DNS configuration."
             exit 1
           fi
 
-          status_url="${E2E_BASE_URL%/}/system/status"
-          deadline=$((SECONDS + 300))
-          attempt=1
-          while (( SECONDS < deadline )); do
-            if curl --fail --silent --show-error --max-time 10 "${status_url}" >/dev/null; then
-              echo "Live test target is ready."
-              exit 0
-            fi
-
-            echo "Target not ready (attempt ${attempt}); retrying in 10 seconds."
-            attempt=$((attempt + 1))
-            sleep 10
-          done
-
-          echo "::error::The live test target did not become ready within 5 minutes."
-          exit 1
+          node scripts/ci/wait-for-live-target.mjs
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
