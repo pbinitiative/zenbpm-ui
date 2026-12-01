@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 import i18nTypesPlugin from './scripts/generate-i18n-types.mjs'
@@ -50,34 +50,56 @@ const buildMetadata: BuildMetadata = {
   time: getBuildTime(),
 }
 
+const defaultApiBaseUrl = 'http://localhost:8080/v1'
+
+// The app calls the relative path /v1, so the dev and preview servers proxy /v1 and /system/
+// to the origin (scheme, host and port) of VITE_API_BASE_URL. The path of the URL is ignored here.
+const getProxyTarget = (apiBaseUrl: string | undefined): string => {
+  const value = apiBaseUrl?.trim() || defaultApiBaseUrl
+  const invalid = new Error(`VITE_API_BASE_URL must be an http(s) URL such as ${defaultApiBaseUrl}, got "${value}"`)
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    throw invalid
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw invalid
+  }
+  return url.origin
+}
+
 // https://vite.dev/config/
-export default defineConfig({
-  define: {
-    __BUILD_VERSION__: JSON.stringify(buildMetadata.version),
-    __BUILD_COMMIT__: JSON.stringify(buildMetadata.commit),
-    __BUILD_BRANCH__: JSON.stringify(buildMetadata.branch),
-    __BUILD_TIME__: JSON.stringify(buildMetadata.time),
-  },
-  plugins: [react(), i18nTypesPlugin()],
-  resolve: {
-    alias: {
-      '@': path.resolve(__dirname, './src'),
-      '@base': path.resolve(__dirname, './src/base'),
-      '@components': path.resolve(__dirname, './src/components'),
-      '@pages': path.resolve(__dirname, './src/pages'),
+export default defineConfig(({ command, mode }) => {
+  // Only the dev and preview servers ('serve') use the proxy, so a build never fails on this value.
+  const proxyTarget =
+    command === 'serve' ? getProxyTarget(loadEnv(mode, __dirname, 'VITE_').VITE_API_BASE_URL) : undefined
+  const proxy = proxyTarget
+    ? {
+        '/v1': { target: proxyTarget, changeOrigin: true },
+        '/system/': { target: proxyTarget, changeOrigin: true },
+      }
+    : undefined
+
+  return {
+    define: {
+      __BUILD_VERSION__: JSON.stringify(buildMetadata.version),
+      __BUILD_COMMIT__: JSON.stringify(buildMetadata.commit),
+      __BUILD_BRANCH__: JSON.stringify(buildMetadata.branch),
+      __BUILD_TIME__: JSON.stringify(buildMetadata.time),
     },
-  },
-  server: {
-    port: 3000,
-    proxy: {
-      '/v1': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
-      },
-      '/system/': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
+    plugins: [react(), i18nTypesPlugin()],
+    resolve: {
+      alias: {
+        '@': path.resolve(__dirname, './src'),
+        '@base': path.resolve(__dirname, './src/base'),
+        '@components': path.resolve(__dirname, './src/components'),
+        '@pages': path.resolve(__dirname, './src/pages'),
       },
     },
-  },
+    server: {
+      port: 3000,
+      proxy,
+    },
+  }
 })

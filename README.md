@@ -46,6 +46,17 @@ pnpm dev
 pnpm dev --mode live
 ```
 
+In development the UI calls `/v1` on its own origin, and the dev server proxies
+`/v1` and `/system/` to the origin of `VITE_API_BASE_URL` (default
+`http://localhost:8080`). To use a backend on another port, set it in
+`.env.local` (or `.env.live.local` for live mode only). Vite restarts the dev
+server by itself when an `.env` file changes:
+
+```bash
+# e.g. docker run --rm -p 19090:8080 -p 9090:9090 ghcr.io/pbinitiative/zenbpm:latest
+VITE_API_BASE_URL=http://localhost:19090/v1
+```
+
 ### End-to-end tests
 
 The default suite starts the UI with mocked API responses:
