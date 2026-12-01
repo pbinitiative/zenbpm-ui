@@ -75,8 +75,11 @@ therefore waits until no recent `release-dev` run is queued or running in
 either repository, the target runs the commits the last successful releases
 published (the backend from `/system/status`, the UI from the
 `zenbpm-build-commit` meta tag of its page) and the cluster is ready. It treats
-a release run older than 30 minutes as stuck and ignores it. When GitHub cannot
-be read, or a build carries no commit, the gate checks only what it can see. A
+a release run older than 30 minutes as stuck and ignores it. When the release
+state of a repository was never readable, or a build carries no commit, the
+gate checks only what it can see. When it was readable before and a read
+fails, the gate waits for a successful read, and after three failed reads in a
+row it settles on the last state it read. A
 reachable target that does not settle within 20 minutes only produces a
 warning and the suite runs anyway; a target that is still unreachable 5 minutes
 after that fails the job.

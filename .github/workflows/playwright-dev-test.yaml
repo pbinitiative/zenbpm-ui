@@ -36,6 +36,16 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
+      # The gate comes from the revision of this workflow: a re-run of an older
+      # release checks out tests that may predate it.
+      - name: Check out the live target gate
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .live-target-gate
+          sparse-checkout: scripts/ci/wait-for-live-target.mjs
+          sparse-checkout-cone-mode: false
+
       - uses: pnpm/action-setup@v4
         with:
           version: 10.29.3
@@ -80,7 +90,7 @@ jobs:
             exit 1
           fi
 
-          node scripts/ci/wait-for-live-target.mjs
+          node .live-target-gate/scripts/ci/wait-for-live-target.mjs
 
       - name: Run live Playwright tests
         id: playwright_tests

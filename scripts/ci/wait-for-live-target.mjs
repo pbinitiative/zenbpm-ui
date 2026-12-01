@@ -27,8 +27,11 @@
 // Exit code 1 means the target was not reachable at the deadline and did not
 // come back within UNAVAILABLE_GRACE_MS. A reachable target that does not
 // settle in time only produces a warning, so a stuck release or a manual
-// deployment cannot block the suite for good. When the release state cannot
-// be read from GitHub, only the target itself is checked.
+// deployment cannot block the suite for good. When the release state of a
+// component cannot be read from GitHub at all, only the target itself is
+// checked for it; when it could be read before, the gate waits for a
+// successful read again and settles on the last known state only after
+// UNREADABLE_AFTER_FAILURES failed reads in a row.
 
 const RELEASE_WORKFLOW = 'release-dev.yaml';
 const RELEASE_RUNS = 20;
@@ -36,6 +39,7 @@ const STUCK_RELEASE_MS = 30 * 60_000;
 const SHORT_COMMIT_LENGTH = 12;
 const REQUEST_TIMEOUT_MS = 10_000;
 const RELEASE_REFRESH_MS = 30_000;
+const UNREADABLE_AFTER_FAILURES = 3;
 const PROGRESS_LOG_MS = 60_000;
 const UNAVAILABLE_GRACE_MS = 5 * 60_000;
 const UI_COMMIT_META = /<meta\s+name="zenbpm-build-commit"\s+content="([0-9a-f]+)"/i;
@@ -201,29 +205,46 @@ async function main() {
   const started = Date.now();
   const noRelease = { pending: [], stuck: [], published: [] };
   const releases = { backend: noRelease, UI: noRelease };
-  const releaseErrors = {};
+  // When each component's release state was last read successfully, and how
+  // many reads in a row have failed since.
+  const reads = { backend: { at: null, failures: 0, error: '' }, UI: { at: null, failures: 0, error: '' } };
   const reportedStuck = new Set();
-  let releasesReadAt = -Infinity;
+  let refreshedAt = -Infinity;
   let settledSince = null;
   let settledPolls = 0;
   let lastState = '';
   let lastLogAt = -Infinity;
 
+  // The release state must have been read again while the target looked
+  // settled, or a release that started meanwhile would go unnoticed. A
+  // component that could never be read is not waited for (only the target is
+  // checked), and one whose reads keep failing settles on its last known state.
+  const releasesFresh = since => Object.values(reads).every(read =>
+    read.at === null || read.at > since || read.failures >= UNREADABLE_AFTER_FAILURES);
+
   for (;;) {
-    if (Date.now() - releasesReadAt >= RELEASE_REFRESH_MS) {
-      releasesReadAt = Date.now();
+    if (Date.now() - refreshedAt >= RELEASE_REFRESH_MS) {
+      refreshedAt = Date.now();
       for (const [component, componentCredentials] of Object.entries(credentials)) {
+        const read = reads[component];
         try {
           releases[component] = await readRelease(apiURL, componentCredentials);
-          delete releaseErrors[component];
+          Object.assign(read, { at: Date.now(), failures: 0, error: '' });
         } catch (error) {
           // Keep the last known state: forgetting a running release would let
           // the gate pass right before its rollout.
           const message = describeError(error);
-          if (releaseErrors[component] !== message) {
+          if (read.error !== message) {
             console.log(`::warning::Cannot read the ${component} dev release state: ${message}`);
           }
-          releaseErrors[component] = message;
+          read.failures += 1;
+          read.error = message;
+          if (read.at !== null && read.failures === UNREADABLE_AFTER_FAILURES) {
+            console.log(
+              `::warning::The ${component} dev release state failed to load ${read.failures} times in a row; `
+              + 'settling on the last known state.',
+            );
+          }
         }
         for (const run of releases[component].stuck) {
           if (reportedStuck.has(run.id)) continue;
@@ -242,9 +263,7 @@ async function main() {
     if (reasons.length === 0) {
       settledSince ??= Date.now();
       settledPolls += 1;
-      // The release state must have been read again while the target looked
-      // settled, or a release that started meanwhile would go unnoticed.
-      if (settledPolls >= stablePolls && releasesReadAt > settledSince) {
+      if (settledPolls >= stablePolls && releasesFresh(settledSince)) {
         const describe = (commit, release) => commit || (release.published.length > 0 ? 'unknown' : 'not checked');
         console.log(
           `Live test target is settled: backend ${describe(target.backendCommit, releases.backend)}, `
