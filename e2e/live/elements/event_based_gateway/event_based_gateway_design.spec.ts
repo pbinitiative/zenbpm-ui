@@ -1,4 +1,4 @@
-import {test, type Page} from '@playwright/test';
+import {expect, test, type Page} from '@playwright/test';
 
 import {
     selectShape,
@@ -20,7 +20,7 @@ import {
 import {expectXmlElements, expectValidBpmnXml} from '../../helpers/bpmnAssertions';
 import {deployProcess, expectDeploymentSaved} from '../../helpers/processDeployment';
 
-import {editTimer} from '../../helpers/eventProperties';
+import {ONE_SHOT_TIMER_TYPES, editTimer, timerType} from '../../helpers/eventProperties';
 
 const ELEMENT_ID = 'Element_under_test';
 const PROPERTY_GROUPS = COMMON_PROPERTY_GROUPS;
@@ -50,6 +50,15 @@ test.describe('Event-based gateway', () => {
         const response = await deployProcess(page);
         await expectDeploymentSaved(page, response, xml);
     });
+
+    // A timer behind the gateway is a catch event like any other: the gateway
+    // goes on with the first of its events, so a cycle would not be repeated.
+    test('offers no cycle on a timer the gateway waits for', async ({page}) => {
+        await selectShape(page, 'Branch_0');
+        await openGroup(page, 'timer');
+        await expect(timerType(page)).toHaveValue('timeDuration');
+        await expect(timerType(page).locator('option')).toHaveText(ONE_SHOT_TIMER_TYPES);
+    });
 });
 
 async function createEventGatewayDiagram(page: Page): Promise<void> {
@@ -60,10 +69,10 @@ async function createEventGatewayDiagram(page: Page): Promise<void> {
     await changeElement(page, 'Event-based gateway');
     await createFromPalette(page, 'Create intermediate/boundary event', {x: 550, y: 100}, 'Branch_0');
     await changeElement(page, 'Timer intermediate catch event');
-    await editTimer(page, 'timeDuration', 'PT1H');
+    await editTimer(page, 'timeDuration', 'PT1H', ONE_SHOT_TIMER_TYPES);
     await createFromPalette(page, 'Create intermediate/boundary event', {x: 550, y: 300}, 'Branch_1');
     await changeElement(page, 'Timer intermediate catch event');
-    await editTimer(page, 'timeDuration', 'PT1H');
+    await editTimer(page, 'timeDuration', 'PT1H', ONE_SHOT_TIMER_TYPES);
     await createFromPalette(page, 'Create end event', {x: 780, y: 180}, 'End');
     await connectElements(page, ELEMENT_ID, 'Branch_0', 'Branch_in_0');
     await connectElements(page, ELEMENT_ID, 'Branch_1', 'Branch_in_1');

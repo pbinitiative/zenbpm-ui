@@ -4,6 +4,7 @@ import {
     selectShape,
     changeElement,
     downloadBpmnXml,
+    importBpmnXml,
     expectPropertiesRoundTrip,
     createProcess,
     appendElement,
@@ -18,7 +19,14 @@ import {
     editExampleData,
     expectMetadataXml,
 } from '../../helpers/commonProperties';
-import {editMessageReference, editSignalReference, editTimer} from '../../helpers/eventProperties';
+import {
+    PROCESS_START_TIMER_TYPES,
+    TIMER_TYPES,
+    editMessageReference,
+    editSignalReference,
+    editTimer,
+    timerType,
+} from '../../helpers/eventProperties';
 import {expectXmlElements, expectEventDefinitions, expectValidBpmnXml} from '../../helpers/bpmnAssertions';
 import {deployProcess, expectDeploymentRejected, expectDeploymentSaved} from '../../helpers/processDeployment';
 import {
@@ -121,7 +129,7 @@ test.describe('Timer start event — timeDate', () => {
 
     test('shows, edits and persists properties through XML import', async ({page}) => {
         const editedId = await editStartEventProperties(page);
-        await editTimer(page, 'timeDate', '2030-01-01T12:00:00Z');
+        await editTimer(page, 'timeDate', '2030-01-01T12:00:00Z', PROCESS_START_TIMER_TYPES);
         await expectPropertyGroups(page, [...PROPERTY_GROUPS, 'timer']);
         const xml = await expectPropertiesRoundTrip(page, () => selectShape(page, editedId));
         expectMetadataXml(xml);
@@ -129,7 +137,7 @@ test.describe('Timer start event — timeDate', () => {
     });
 
     test('deploys the designed process and reads back its BPMN XML', async ({page}) => {
-        await editTimer(page, 'timeDate', '2030-01-01T12:00:00Z');
+        await editTimer(page, 'timeDate', '2030-01-01T12:00:00Z', PROCESS_START_TIMER_TYPES);
         const xml = await downloadBpmnXml(page);
         await expectDesign(page, xml, ELEMENT_ID);
         const response = await deployProcess(page);
@@ -142,6 +150,9 @@ test.describe('Timer start event — timeDate', () => {
     }
 });
 
+// The engine takes no duration on the start event of a process, so the panel
+// offers none there. A model which carries one all the same, drawn elsewhere or
+// before the panel stopped offering it, still shows it.
 test.describe('Timer start event — timeDuration', () => {
     test.beforeEach(async ({page}) => {
         await createStartDiagram(page);
@@ -149,22 +160,32 @@ test.describe('Timer start event — timeDuration', () => {
         await changeElement(page, 'Timer start event');
     });
 
-    test('designs the element and exports its BPMN type and variant', async ({page}) => {
-        const xml = await downloadBpmnXml(page);
-        await expectDesign(page, xml, ELEMENT_ID);
+    test('offers no duration on the start event of a process', async ({page}) => {
+        await openGroup(page, 'timer');
+        await expect(timerType(page).locator('option')).toHaveText(PROCESS_START_TIMER_TYPES);
+        await timerType(page).selectOption('timeCycle');
+        await expect(timerType(page).locator('option')).toHaveText(PROCESS_START_TIMER_TYPES);
     });
 
-    test('shows, edits and persists properties through XML import', async ({page}) => {
-        const editedId = await editStartEventProperties(page);
-        await editTimer(page, 'timeDuration', 'PT1H');
+    test('shows the duration a model carries and persists it through XML import', async ({page}) => {
+        await importDurationTimer(page);
+        await openGroup(page, 'timer');
+        await expect(timerType(page)).toHaveValue('timeDuration');
+        await expect(timerType(page).locator('option')).toHaveText(TIMER_TYPES);
+        await expect(entry(page, 'timerEventDefinitionValue').getByRole('textbox')).toHaveValue('PT1H');
         await expectPropertyGroups(page, [...PROPERTY_GROUPS, 'timer']);
-        const xml = await expectPropertiesRoundTrip(page, () => selectShape(page, editedId));
-        expectMetadataXml(xml);
-        await expectDesign(page, xml, editedId);
+        const xml = await expectPropertiesRoundTrip(page, () => selectShape(page, ELEMENT_ID));
+        await expectDesign(page, xml, ELEMENT_ID);
+        expect(xml).toContain('<bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT1H</bpmn:timeDuration>');
+
+        // once another type is chosen the duration is not offered any more
+        await openGroup(page, 'timer');
+        await timerType(page).selectOption('timeDate');
+        await expect(timerType(page).locator('option')).toHaveText(PROCESS_START_TIMER_TYPES);
     });
 
     test('rejects a duration start timer with a validation error', async ({page}) => {
-        await editTimer(page, 'timeDuration', 'PT1H');
+        await importDurationTimer(page);
         const xml = await downloadBpmnXml(page);
         await expectDesign(page, xml, ELEMENT_ID);
         const response = await deployProcess(page);
@@ -177,6 +198,15 @@ test.describe('Timer start event — timeDuration', () => {
     async function expectDesign(page: Page, xml: string, id: string): Promise<void> {
         await expectStartEventXml(page, xml, id);
         await expectEventDefinitions(page, xml, id, ['timerEventDefinition']);
+    }
+
+    /** Gives the start event a duration by way of the XML, as the panel offers none there. */
+    async function importDurationTimer(page: Page): Promise<void> {
+        await editTimer(page, 'timeDate', 'PT1H', PROCESS_START_TIMER_TYPES);
+        const xml = await downloadBpmnXml(page);
+        expect(xml).toContain('<bpmn:timeDate xsi:type="bpmn:tFormalExpression">PT1H</bpmn:timeDate>');
+        await importBpmnXml(page, xml.replace(/(<\/?bpmn:)timeDate\b/g, '$1timeDuration'));
+        await selectShape(page, ELEMENT_ID);
     }
 });
 
@@ -194,7 +224,7 @@ test.describe('Timer start event — timeCycle', () => {
 
     test('shows, edits and persists properties through XML import', async ({page}) => {
         const editedId = await editStartEventProperties(page);
-        await editTimer(page, 'timeCycle', 'R3/PT1H');
+        await editTimer(page, 'timeCycle', 'R3/PT1H', PROCESS_START_TIMER_TYPES);
         await expectPropertyGroups(page, [...PROPERTY_GROUPS, 'timer']);
         const xml = await expectPropertiesRoundTrip(page, () => selectShape(page, editedId));
         expectMetadataXml(xml);
@@ -202,7 +232,7 @@ test.describe('Timer start event — timeCycle', () => {
     });
 
     test('deploys the designed process and reads back its BPMN XML', async ({page}) => {
-        await editTimer(page, 'timeCycle', 'R3/PT1H');
+        await editTimer(page, 'timeCycle', 'R3/PT1H', PROCESS_START_TIMER_TYPES);
         const xml = await downloadBpmnXml(page);
         await expectDesign(page, xml, ELEMENT_ID);
         const response = await deployProcess(page);

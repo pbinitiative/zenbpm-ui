@@ -22,9 +22,10 @@ export interface EngineJob {
 
 /**
  * Deploys the process open in the designer, starts an instance of it through
- * the definition's page and opens the instance. Answers the instance's key.
+ * the definition's page, with the variables if any are given as JSON, and opens
+ * the instance. Answers the instance's key.
  */
-export async function deployAndStartDesignedProcess(page: Page): Promise<string> {
+export async function deployAndStartDesignedProcess(page: Page, variables?: string): Promise<string> {
   const xml = await downloadBpmnXml(page);
   const deployment = await deployProcess(page);
   await expectDeploymentSaved(page, deployment, xml);
@@ -34,7 +35,7 @@ export async function deployAndStartDesignedProcess(page: Page): Promise<string>
   const [created] = await Promise.all([
     page.waitForResponse((response: Response) => new URL(response.url()).pathname === '/v1/process-instances'
       && response.request().method() === 'POST'),
-    startProcessInstance(page),
+    startProcessInstance(page, { variables }),
   ]);
   expect(created.ok(), `Start returned ${created.status()}`).toBe(true);
   const { key } = parseWithKeys.parse(await created.text()) as { key: string };
@@ -64,7 +65,8 @@ export async function waitForJobRow(page: Page, jobType: string, state = 'Active
 /** Replaces the content of the variables editor of the open dialog. */
 export async function enterVariables(page: Page, json: string): Promise<void> {
   await page.getByRole('dialog').locator('.monaco-editor').first().click();
-  await page.keyboard.press('Control+a');
+  // Control+a moves to the start of the line on macOS, where Meta+a selects all
+  await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.press('Delete');
   // inserted in one piece, so that the editor closes no bracket or quote of its own
   await page.keyboard.insertText(json);
