@@ -62,7 +62,7 @@ const proxyLoopToken = randomUUID()
 const redactCredentials = (value: string): string => value.replace(/[^/@\s]*@/, '***@')
 
 // The app calls the relative path /v1, so the dev and preview servers proxy /v1 and /system/ to the origin
-// (scheme, host and port) of VITE_API_BASE_URL. The path must be /v1: the proxy would drop any other prefix,
+// (scheme, host and port) of VITE_API_BASE_URL. The path must be /v1 or /v1/: the proxy would drop any other prefix,
 // and scripts/generate-openapi-validation-schemas.mjs takes the path as the prefix of the schema keys.
 const getProxyTarget = (apiBaseUrl: string | undefined): string => {
   const value = apiBaseUrl?.trim() || defaultApiBaseUrl
@@ -81,7 +81,7 @@ const getProxyTarget = (apiBaseUrl: string | undefined): string => {
     // The proxy would drop them, and VITE_ variables are readable in the browser.
     throw invalid('must not contain credentials')
   }
-  if (url.pathname !== '/v1') {
+  if (url.pathname !== '/v1' && url.pathname !== '/v1/') {
     throw invalid('must have the path /v1')
   }
   return url.origin
