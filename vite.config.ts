@@ -130,7 +130,17 @@ export default defineConfig(({ command, mode }) => {
       __BUILD_BRANCH__: JSON.stringify(buildMetadata.branch),
       __BUILD_TIME__: JSON.stringify(buildMetadata.time),
     },
-    plugins: [react(), i18nTypesPlugin()],
+    plugins: [
+      react(),
+      i18nTypesPlugin(),
+      {
+        // scripts/ci/wait-for-live-target.mjs reads the deployed commit from the page.
+        name: 'build-commit-meta',
+        transformIndexHtml: () => [
+          { tag: 'meta', attrs: { name: 'zenbpm-build-commit', content: buildMetadata.commit }, injectTo: 'head' },
+        ],
+      },
+    ],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, './src'),

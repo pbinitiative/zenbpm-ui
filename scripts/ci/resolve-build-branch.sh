@@ -32,5 +32,14 @@ if [ -n "$default_branch" ] &&
 fi
 
 head_commit=$(git -C "$repo_root" rev-parse HEAD)
+
+# A workflow run that checked out its own commit instead of its branch, such as
+# a dev release dispatched from a feature branch.
+if [ "${GITHUB_REF_TYPE:-}" = branch ] && [ -n "${GITHUB_REF_NAME:-}" ] &&
+  [ "$head_commit" = "${GITHUB_SHA:-}" ]; then
+  printf '%s\n' "$GITHUB_REF_NAME"
+  exit 0
+fi
+
 echo "Unable to determine build branch for commit $head_commit: neither a matching release branch nor the repository default branch contains it" >&2
 exit 1
