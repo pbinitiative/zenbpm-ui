@@ -251,6 +251,17 @@ async function readRelease(io, apiURL, source) {
   return { active, published: certain ? published : [] };
 }
 
+/** Lists the commits that differ between two answers of the target. */
+function commitChanges(before, after) {
+  const changes = [];
+  for (const [component, key] of [['backend', 'backendCommit'], ['UI', 'uiCommit']]) {
+    if (before[key] !== after[key]) {
+      changes.push(`${component} answered with ${after[key] || 'no commit'} after ${before[key] || 'no commit'}`);
+    }
+  }
+  return changes;
+}
+
 function isStuck(run, now) {
   return now - run.startedAt > STUCK_RELEASE_MS;
 }
@@ -321,9 +332,10 @@ export async function waitForLiveTarget(overrides = {}) {
   const reads = { backend: { at: null, failures: 0, error: '' }, UI: { at: null, failures: 0, error: '' } };
   const reportedStuck = new Set();
   let refreshedAt = -Infinity;
+  // The answer of the target that started the current run of settled polls.
+  let settledTarget = null;
   let settledSince = null;
   let settledPolls = 0;
-  let settledCommits = '';
   let lastState = '';
   let lastLogAt = -Infinity;
 
@@ -392,14 +404,14 @@ export async function waitForLiveTarget(overrides = {}) {
     const notReady = target.unavailable ? [target.unavailable] : target.unhealthy;
     const reasons = target.unavailable ? notReady : unsettledReasons(target, releases, io.now());
 
+    // Answers from two deployments in turn are a rollout, not a settled
+    // target, also when both commits are acceptable. Counting the change as a
+    // reason keeps the deadline in force for a target that never stops changing.
+    if (reasons.length === 0 && settledTarget) reasons.push(...commitChanges(settledTarget, target));
+
     if (reasons.length === 0) {
-      // Answers from two deployments in turn are a rollout, not a settled target.
-      const commits = `${target.backendCommit}|${target.uiCommit}`;
-      if (settledSince === null || commits !== settledCommits) {
-        settledSince = io.now();
-        settledPolls = 0;
-        settledCommits = commits;
-      }
+      settledTarget ??= target;
+      settledSince ??= io.now();
       settledPolls += 1;
       if (settledPolls >= stablePolls && releasesFresh(settledSince)) {
         const describe = (commit, release) => commit || (release.published.length > 0 ? 'unknown' : 'not checked');
@@ -410,6 +422,7 @@ export async function waitForLiveTarget(overrides = {}) {
         return pass(target);
       }
     } else {
+      settledTarget = null;
       settledSince = null;
       settledPolls = 0;
     }
@@ -425,7 +438,9 @@ export async function waitForLiveTarget(overrides = {}) {
       lastLogAt = io.now();
     }
 
-    // A target that answers as expected only needs its remaining confirmation polls.
+    // A target that answers as expected only needs its remaining confirmation
+    // polls. They end: a change of commits is a reason, and a release state
+    // that does not load stops being waited for.
     if (reasons.length > 0 && elapsedMs >= timeoutMs) {
       if (notReady.length === 0) {
         const minutes = Math.round(timeoutMs / 60_000);

@@ -114,6 +114,7 @@ async function simulate({ target, github, env = {} }) {
     now: () => clock,
     sleep: async ms => {
       clock += ms;
+      assert.ok(seconds() < 3 * 3600, 'the gate does not end');
     },
     log: line => logs.push(line),
     output: (name, value) => {
@@ -259,10 +260,51 @@ test('a run that stopped while publishing leaves both commits acceptable, one at
   assert.equal(stays.seconds, 30);
   assert.equal(stays.outputs.backend_commit, short(A));
 
-  // Five answers from A and then B is a rollout: the count starts again at 25 s.
+  // Five answers from A and then B is a rollout: the count starts again after
+  // the change at 25 s and needs a read of the release state after that.
   const changes = await simulate({ target: targetOf(seconds => ({ backend: seconds < 25 ? A : B, ui: U })), github });
-  assert.equal(changes.seconds, 50);
+  assert.match(changes.logs, /^\[25s\] Waiting: backend answered with b{12} after a{12}$/m);
+  assert.equal(changes.seconds, 60);
   assert.equal(changes.outputs.backend_commit, short(B));
+});
+
+test('a target that keeps changing between acceptable commits still meets the deadline', async () => {
+  const cancelled = run(B, { conclusion: 'cancelled', startedAt: -900, endedAt: -60 });
+  const alternating = targetOf(seconds => ({ backend: seconds % 10 === 0 ? A : B, ui: U }));
+  const ambiguous = await simulate({
+    target: alternating,
+    github: githubOf({
+      [BACKEND]: { runs: [cancelled, run(A)], jobs: { [cancelled.id]: jobs('backend', 'cancelled') } },
+      [UI]: released(U),
+    }),
+  });
+
+  assert.equal(ambiguous.exitCode, 0);
+  // The first change after the deadline at 1200 s.
+  assert.equal(ambiguous.seconds, 1205);
+  assert.match(ambiguous.logs, /::warning::The live test target did not settle within 20 minutes \(backend answered with b{12} after a{12}\)/);
+  assert.equal(ambiguous.outputs.run_suite, 'true');
+
+  // Without a release state every commit is acceptable.
+  const unavailable = () => new Response('bad gateway', { status: 502 });
+  const unread = await simulate({
+    target: alternating,
+    github: githubOf({ [BACKEND]: unavailable, [UI]: unavailable }),
+  });
+  assert.equal(unread.exitCode, 0);
+  assert.equal(unread.seconds, 1205);
+});
+
+test('a target that settles at the deadline finishes its confirmation without a warning', async () => {
+  const result = await simulate({
+    target: targetOf(seconds => ({ backend: seconds < 1190 ? C : A, ui: U })),
+    github: githubOf({ [BACKEND]: released(A), [UI]: released(U) }),
+  });
+
+  assert.equal(result.exitCode, 0);
+  // Six polls from 1190 s on, with the release state read again at 1200 s.
+  assert.equal(result.seconds, 1215);
+  assert.doesNotMatch(result.logs, /::warning::/);
 });
 
 test('a publish step under another name counts as ambiguous', async () => {
