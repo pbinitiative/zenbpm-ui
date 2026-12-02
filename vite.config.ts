@@ -58,8 +58,8 @@ const defaultProxyTarget = new URL(defaultApiBaseUrl).origin
 const proxyLoopHeader = 'x-zenbpm-dev-proxy'
 const proxyLoopToken = randomUUID()
 
-// Keeps a password in the value out of terminal and CI logs.
-const redactCredentials = (value: string): string => value.replace(/[^/@\s]*@/, '***@')
+// Keeps a password in the value out of terminal and CI logs: hides everything up to the last "@".
+const redactCredentials = (value: string): string => value.replace(/^.*@/s, '***@')
 
 // The app calls the relative path /v1, so the dev and preview servers proxy /v1 and /system/ to the origin
 // (scheme, host and port) of VITE_API_BASE_URL. The path must be /v1 or /v1/: the proxy would drop any other prefix,
