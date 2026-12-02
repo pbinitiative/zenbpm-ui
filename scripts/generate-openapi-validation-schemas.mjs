@@ -14,9 +14,10 @@ import { dropUntypedNullable } from './openapi-nullable.mjs';
 async function generateSchemas() {
   const extractPathRegex = /^https?:\/\/[^/]+(\/[^?#]*)?/;
 
-  const basePath =  process.env.VITE_API_BASE_URL
+  // Without the trailing slash: ".../v1/" would give keys like "/v1//process-definitions", which match no request.
+  const basePath = (process.env.VITE_API_BASE_URL
     .match(extractPathRegex)
-    ?.[1] ?? "";
+    ?.[1] ?? "").replace(/\/+$/, "");
 
   try {
     const inputFile = path.resolve(process.cwd(), 'openapi/api.yaml');
