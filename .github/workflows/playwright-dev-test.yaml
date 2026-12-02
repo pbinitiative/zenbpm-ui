@@ -81,9 +81,14 @@ jobs:
       # restart the target in the middle of the run. The gate runs last so that
       # nothing else can take time between it and the suite.
       - name: Wait for a settled live test target
+        id: live_target
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          # The tests come from this release. When a newer UI release is
+          # deployed by the time the target settles, the gate skips the suite:
+          # that release has its own run.
+          LIVE_TARGET_TESTED_UI_COMMIT: ${{ github.event.workflow_run.head_sha }}
         run: |
           if ! getent hosts ui-dev.zen >/dev/null; then
             echo "::error::The VPN runner cannot resolve ui-dev.zen. Check its VPN DNS configuration."
@@ -94,10 +99,11 @@ jobs:
 
       - name: Run live Playwright tests
         id: playwright_tests
+        if: ${{ steps.live_target.outputs.run_suite == 'true' }}
         run: pnpm test:e2e:live
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.playwright_tests.outcome != 'skipped' }}
         with:
           name: playwright-live-report
           path: playwright-report/
@@ -112,6 +118,9 @@ jobs:
           TEST_RESULT: ${{ steps.playwright_tests.outcome || 'skipped' }}
           TESTED_BRANCH: ${{ github.event.workflow_run.head_branch || github.ref_name }}
           TESTED_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          SUITE_SUPERSEDED: ${{ steps.live_target.outputs.run_suite == 'false' }}
+          TARGET_BACKEND_COMMIT: ${{ steps.live_target.outputs.backend_commit }}
+          TARGET_UI_COMMIT: ${{ steps.live_target.outputs.ui_commit }}
         run: |
           set -euo pipefail
 
@@ -122,6 +131,18 @@ jobs:
 
           run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           short_sha="${TESTED_SHA:0:7}"
+
+          if [ "$TEST_RESULT" = skipped ] && [ "$SUITE_SUPERSEDED" = true ]; then
+            TEST_RESULT=superseded
+          fi
+
+          # Empty when the gate failed before it could read the target.
+          target_line=''
+          if [ -n "${TARGET_BACKEND_COMMIT}${TARGET_UI_COMMIT}" ]; then
+            target_line=$(printf '\nTarget: backend `%s`, UI `%s`' \
+              "${TARGET_BACKEND_COMMIT:-unknown}" \
+              "${TARGET_UI_COMMIT:-unknown}")
+          fi
 
           case "$TEST_RESULT" in
             success)
@@ -136,6 +157,10 @@ jobs:
               result_text='were cancelled'
               result_icon=':warning:'
               ;;
+            superseded)
+              result_text='were skipped: the target runs another UI commit'
+              result_icon=':fast_forward:'
+              ;;
             skipped)
               result_text='did not run'
               result_icon=':warning:'
@@ -146,11 +171,12 @@ jobs:
               ;;
           esac
 
-          message=$(printf '%s **ZenBPM UI live Playwright tests %s**\nBranch: `%s`\nCommit: `%s`\nRun details and HTML report: %s' \
+          message=$(printf '%s **ZenBPM UI live Playwright tests %s**\nBranch: `%s`\nCommit: `%s`%s\nRun details and HTML report: %s' \
             "$result_icon" \
             "$result_text" \
             "$TESTED_BRANCH" \
             "$short_sha" \
+            "$target_line" \
             "$run_url")
           payload=$(node -e 'process.stdout.write(JSON.stringify({ content: process.argv[1] }))' "$message")
 

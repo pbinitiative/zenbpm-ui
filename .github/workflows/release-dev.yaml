@@ -22,7 +22,9 @@ jobs:
     uses: ./.github/workflows/release-reusable.yaml
     with:
       release-tag: dev
-      checkout-ref: ${{ github.ref }}
+      # The commit of this run. `github.ref` moves on, so a re-run would build a
+      # newer commit than the run reports.
+      checkout-ref: ${{ github.sha }}
       artifact-prefix: trivy-dev-reports
       publish: true
       security-scan: false
