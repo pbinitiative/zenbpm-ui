@@ -46,16 +46,26 @@ pnpm dev
 pnpm dev --mode live
 ```
 
-In development the UI calls `/v1` on its own origin, and the dev server proxies
-`/v1` and `/system/` to the origin of `VITE_API_BASE_URL` (default
-`http://localhost:8080`). To use a backend on another port, set it in
-`.env.local` (or `.env.live.local` for live mode only). Vite restarts the dev
-server by itself when an `.env` file changes:
+In development the browser sends API calls to the dev server (`/v1` on port
+3000), and the dev server proxies `/v1` and `/system/` to the backend: the
+origin of `VITE_API_BASE_URL` (default `http://localhost:8080`). To use a
+backend on another port, e.g. one started with
+`docker run --rm -p 19090:8080 -p 9090:9090 ghcr.io/pbinitiative/zenbpm:latest`,
+add this line to `.env.local` (or to `.env.live.local` for live mode only):
 
-```bash
-# e.g. docker run --rm -p 19090:8080 -p 9090:9090 ghcr.io/pbinitiative/zenbpm:latest
+```dotenv
 VITE_API_BASE_URL=http://localhost:19090/v1
 ```
+
+Or set it for a single run:
+
+```bash
+VITE_API_BASE_URL=http://localhost:19090/v1 pnpm dev --mode live
+```
+
+The value must be the `http(s)` URL of the backend with the path `/v1` and
+without credentials; otherwise the dev server does not start (in mocks mode it
+only warns). Vite restarts the dev server by itself when an `.env` file changes.
 
 ### End-to-end tests
 

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { defineConfig, loadEnv } from 'vite'
+import { defineConfig, loadEnv, type ProxyOptions } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 import i18nTypesPlugin from './scripts/generate-i18n-types.mjs'
@@ -51,34 +52,75 @@ const buildMetadata: BuildMetadata = {
 }
 
 const defaultApiBaseUrl = 'http://localhost:8080/v1'
+const defaultProxyTarget = new URL(defaultApiBaseUrl).origin
 
-// The app calls the relative path /v1, so the dev and preview servers proxy /v1 and /system/
-// to the origin (scheme, host and port) of VITE_API_BASE_URL. The path of the URL is ignored here.
+// Marks requests which this server has already proxied, to detect a proxy target that is this server itself.
+const proxyLoopHeader = 'x-zenbpm-dev-proxy'
+const proxyLoopToken = randomUUID()
+
+// Keeps a password in the value out of terminal and CI logs.
+const redactCredentials = (value: string): string => value.replace(/[^/@\s]*@/, '***@')
+
+// The app calls the relative path /v1, so the dev and preview servers proxy /v1 and /system/ to the origin
+// (scheme, host and port) of VITE_API_BASE_URL. The path must be /v1: the proxy would drop any other prefix,
+// and scripts/generate-openapi-validation-schemas.mjs takes the path as the prefix of the schema keys.
 const getProxyTarget = (apiBaseUrl: string | undefined): string => {
   const value = apiBaseUrl?.trim() || defaultApiBaseUrl
-  const invalid = new Error(`VITE_API_BASE_URL must be an http(s) URL such as ${defaultApiBaseUrl}, got "${value}"`)
+  const invalid = (rule: string): Error =>
+    new Error(`VITE_API_BASE_URL ${rule}, e.g. ${defaultApiBaseUrl}; got "${redactCredentials(value)}"`)
   let url: URL
   try {
     url = new URL(value)
   } catch {
-    throw invalid
+    throw invalid('must be an http(s) URL')
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw invalid
+    throw invalid('must be an http(s) URL')
+  }
+  if (url.username || url.password) {
+    // The proxy would drop them, and VITE_ variables are readable in the browser.
+    throw invalid('must not contain credentials')
+  }
+  if (url.pathname !== '/v1') {
+    throw invalid('must have the path /v1')
   }
   return url.origin
 }
 
+const resolveProxyTarget = (env: Record<string, string>): string => {
+  try {
+    return getProxyTarget(env.VITE_API_BASE_URL)
+  } catch (error) {
+    // With every endpoint mocked the proxy gets only what MSW lets through, so a bad value must not
+    // stop mocks-mode dev, the mocked e2e suite or Storybook.
+    if ((env.VITE_API_STRATEGY || 'mocks') !== 'mocks' || !(error instanceof Error)) {
+      throw error
+    }
+    console.warn(`${error.message}. Proxying to ${defaultProxyTarget}, because VITE_API_STRATEGY is "mocks".`)
+    return defaultProxyTarget
+  }
+}
+
+const createProxyOptions = (target: string): ProxyOptions => ({
+  target,
+  changeOrigin: true,
+  headers: { [proxyLoopHeader]: proxyLoopToken },
+  bypass: (req) => {
+    if (req.headers[proxyLoopHeader] === proxyLoopToken) {
+      throw new Error(
+        `VITE_API_BASE_URL points at this server (${target}), so ${req.url} would be proxied in a loop. ` +
+          'Set it to the URL of the backend.'
+      )
+    }
+  },
+})
+
 // https://vite.dev/config/
 export default defineConfig(({ command, mode }) => {
   // Only the dev and preview servers ('serve') use the proxy, so a build never fails on this value.
-  const proxyTarget =
-    command === 'serve' ? getProxyTarget(loadEnv(mode, __dirname, 'VITE_').VITE_API_BASE_URL) : undefined
+  const proxyTarget = command === 'serve' ? resolveProxyTarget(loadEnv(mode, __dirname, 'VITE_')) : undefined
   const proxy = proxyTarget
-    ? {
-        '/v1': { target: proxyTarget, changeOrigin: true },
-        '/system/': { target: proxyTarget, changeOrigin: true },
-      }
+    ? { '/v1': createProxyOptions(proxyTarget), '/system/': createProxyOptions(proxyTarget) }
     : undefined
 
   return {
