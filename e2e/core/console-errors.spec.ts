@@ -256,6 +256,36 @@ test.describe('Console Error Detection - Other Pages', () => {
   });
 });
 
+test.describe('Console Error Detection - Designers', () => {
+  test('Process Designer - no errors', async ({ page }) => {
+    const collector = createErrorCollector(page);
+
+    await page.goto('/designer/process');
+    await waitForStable(page);
+
+    // Wait for the modeler to import the blank diagram
+    await expect(page.locator('.djs-element[data-element-id="StartEvent_1"]')).toBeVisible({ timeout: 15000 });
+
+    collector.cleanup();
+    expect(collector.errors, `Errors found:\n${collector.errors.join('\n')}`).toHaveLength(0);
+  });
+
+  test('Decision Designer - diagram and decision table - no errors', async ({ page }) => {
+    const collector = createErrorCollector(page);
+
+    await page.goto('/designer/decision');
+    await waitForStable(page);
+
+    // Wait for the DRD of the blank diagram, then open the decision table view
+    await expect(page.locator('.dmn-drd-container .djs-element[data-element-id^="Decision_"]')).toBeVisible({ timeout: 15000 });
+    await page.locator('.drill-down-overlay').first().click();
+    await expect(page.locator('.tjs-container')).toBeVisible({ timeout: 10000 });
+
+    collector.cleanup();
+    expect(collector.errors, `Errors found:\n${collector.errors.join('\n')}`).toHaveLength(0);
+  });
+});
+
 test.describe('Console Error Detection - Interactive Features', () => {
   test('Open Start Instance dialog - no errors', async ({ page }) => {
     const collector = createErrorCollector(page);

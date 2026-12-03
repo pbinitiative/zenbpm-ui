@@ -41,9 +41,6 @@ declare module 'dmn-js/lib/Modeler' {
        
       additionalModules?: any[];
     };
-    keyboard?: {
-      bindTo?: Document | HTMLElement;
-    };
   }
 
   interface DmnModelerViewer {
