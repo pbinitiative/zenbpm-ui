@@ -44,21 +44,27 @@ export const SearchableSelect = <T,>({
   const typingRef = useRef(false);
   // The search the shown options were fetched for
   const lastSearchRef = useRef('');
+  // Numbers the searches: only the newest one's answer is shown, so an older
+  // search which answers late cannot replace the options of a newer one
+  const searchCountRef = useRef(0);
 
   const doFetch = useCallback(
     async (search: string) => {
+      const searchNumber = ++searchCountRef.current;
       lastSearchRef.current = search;
       setLoading(true);
       try {
         const items = await fetchOptions(search);
+        if (searchNumber !== searchCountRef.current) return;
         setOptions(items);
         setFetchError(null);
       } catch (err: unknown) {
+        if (searchNumber !== searchCountRef.current) return;
         console.error('Failed to fetch options:', err);
         setOptions([]);
         setFetchError(t('errors.failedToFetchOptions'));
       } finally {
-        setLoading(false);
+        if (searchNumber === searchCountRef.current) setLoading(false);
       }
     },
     [fetchOptions, t],

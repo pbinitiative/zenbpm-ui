@@ -295,4 +295,40 @@ test.describe('Process Instances - process definition filter (PLA-438)', () => {
     await expect(page.getByText('No options')).toBeVisible();
     await expect(page.getByRole('option')).toHaveCount(0);
   });
+
+  test('a search that answers after the filter was cleared does not bring its results back', async ({ page }) => {
+    await page.goto(`/processes/instances?bpmnProcessId=${PROCESS_ID}`);
+    const table = page.getByTestId('process-instances-table');
+    const input = processInput(table);
+    await expect(input).toHaveValue(PROCESS_NAME);
+    await waitForUrlFilters(page, { bpmnProcessId: PROCESS_ID });
+    await holdMockAnswers(page, { name: 'search', path: DEFINITIONS_PATH, params: { search: 'Showcase' } });
+
+    await input.click();
+    const searchSent = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return url.pathname === DEFINITIONS_PATH && url.searchParams.get('search') === 'Showcase';
+    });
+    await input.fill('Showcase');
+    await searchSent;
+
+    // Removing the filter empties the dropdown, which asks for every process again while the
+    // search still waits for its answer
+    const fullList = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === DEFINITIONS_PATH && url.searchParams.get('size') === '50' && !url.searchParams.has('search');
+    });
+    await removeBadge(table, 'bpmnProcessId');
+    await fullList;
+    await expect(input).toHaveValue('');
+
+    const lateSearch = responseTo(page, DEFINITIONS_PATH, { search: 'Showcase' });
+    await releaseMockAnswers(page, 'search');
+    await lateSearch;
+    await page.evaluate(() => new Promise((resolve) => requestIdleCallback(() => resolve(null))));
+
+    // The full list, not only the result of the search "Showcase"
+    await input.click();
+    await expect(page.getByRole('option').filter({ hasText: 'Call Activity Simple' })).toBeVisible();
+  });
 });
