@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { holdMockAnswers, releaseMockAnswers } from '../../fixtures/mock-answers';
 import { failMockRequests, navigateInApp } from '../../fixtures/version-history';
-import { paramAfter, responseTo, trackListRequests, waitForUrlFilters } from '../../fixtures/table-filters';
+import { paramAfter, responseTo, trackListRequests, waitForIdle, waitForUrlFilters } from '../../fixtures/table-filters';
 
 /**
  * PLA-438: the "Select Process Definition" dropdown on Processes → Instances must
@@ -39,6 +39,28 @@ async function pickState(page: Page, table: Locator, state: string) {
 
 const removeBadge = (table: Locator, filterId: string) =>
   table.getByTestId(`filter-badge-${filterId}`).getByTestId('CancelIcon').click();
+
+const optionSearchSpinner = (table: Locator) => table.getByTestId('searchable-select-loading');
+
+/** Types a search into the empty dropdown and waits until the search is sent */
+async function typeSearch(page: Page, input: Locator, text: string) {
+  const sent = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === DEFINITIONS_PATH && url.searchParams.get('search') === text;
+  });
+  await input.fill(text);
+  await sent;
+}
+
+/** Removes the process filter, which empties the dropdown, and waits until it asks for every process again */
+async function removeProcessFilterReloadingTheList(page: Page, table: Locator) {
+  const fullListRequest = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === DEFINITIONS_PATH && url.searchParams.get('size') === '50' && !url.searchParams.has('search');
+  });
+  await removeBadge(table, 'bpmnProcessId');
+  return fullListRequest;
+}
 
 async function expectOnlyProcessRows(table: Locator) {
   const rows = table.getByTestId('data-row');
@@ -239,7 +261,7 @@ test.describe('Process Instances - process definition filter (PLA-438)', () => {
     const late = responseTo(page, DEFINITIONS_PATH, { bpmnProcessId: OTHER_PROCESS_ID });
     await releaseMockAnswers(page, 'first');
     await late;
-    await page.evaluate(() => new Promise((resolve) => requestIdleCallback(() => resolve(null))));
+    await waitForIdle(page);
 
     await expect(input).toHaveValue(PROCESS_NAME);
     await expect(table.getByTestId('filter-badge-bpmnProcessId')).toContainText(PROCESS_NAME);
@@ -271,7 +293,7 @@ test.describe('Process Instances - process definition filter (PLA-438)', () => {
     await releaseMockAnswers(page, 'lookup');
     await expect(badge).toContainText(PROCESS_NAME);
     // The dropdown takes the looked-up option in the same render; let its effects run
-    await page.evaluate(() => new Promise((resolve) => requestIdleCallback(() => resolve(null))));
+    await waitForIdle(page);
 
     await expect(input).toHaveValue('Simple');
     await expect(page.getByRole('option').filter({ hasText: 'Call Activity Simple' })).toBeVisible();
@@ -313,22 +335,110 @@ test.describe('Process Instances - process definition filter (PLA-438)', () => {
     await searchSent;
 
     // Removing the filter empties the dropdown, which asks for every process again while the
-    // search still waits for its answer
-    const fullList = page.waitForResponse((response) => {
-      const url = new URL(response.url());
+    // search still waits for its answer. Waiting for the request counts only one made from here on.
+    const fullListRequest = page.waitForRequest((request) => {
+      const url = new URL(request.url());
       return url.pathname === DEFINITIONS_PATH && url.searchParams.get('size') === '50' && !url.searchParams.has('search');
     });
     await removeBadge(table, 'bpmnProcessId');
-    await fullList;
+    expect((await (await fullListRequest).response())?.status()).toBe(200);
     await expect(input).toHaveValue('');
+
+    // The full list is shown before the old search answers
+    await input.click();
+    const fullListOnly = page.getByRole('option').filter({ hasText: 'Call Activity Simple' });
+    await expect(fullListOnly).toBeVisible();
 
     const lateSearch = responseTo(page, DEFINITIONS_PATH, { search: 'Showcase' });
     await releaseMockAnswers(page, 'search');
-    await lateSearch;
-    await page.evaluate(() => new Promise((resolve) => requestIdleCallback(() => resolve(null))));
+    // Its whole answer has arrived, and the page has had a task and an idle moment to apply it
+    await (await lateSearch).finished();
+    await waitForIdle(page);
 
-    // The full list, not only the result of the search "Showcase"
+    // Still the full list, not only the result of the search "Showcase"
+    await expect(fullListOnly).toBeVisible();
+  });
+
+  test('a search that answers after the filter was cleared does not stop the spinner of the newer one', async ({ page }) => {
+    await page.goto(`/processes/instances?bpmnProcessId=${PROCESS_ID}`);
+    const table = page.getByTestId('process-instances-table');
+    const input = processInput(table);
+    await expect(input).toHaveValue(PROCESS_NAME);
+    await waitForUrlFilters(page, { bpmnProcessId: PROCESS_ID });
+    // The search is held first: of two holds which match a request, the first one holds it
+    await holdMockAnswers(page, { name: 'search', path: DEFINITIONS_PATH, params: { search: 'Showcase' } });
+    await holdMockAnswers(page, { name: 'full list', path: DEFINITIONS_PATH, params: { onlyLatest: 'true', size: '50' } });
+
+    await input.click();
+    await typeSearch(page, input, 'Showcase');
+    await removeProcessFilterReloadingTheList(page, table);
+    await expect(input).toHaveValue('');
+    await expect(optionSearchSpinner(table)).toBeVisible();
+
+    const lateSearch = responseTo(page, DEFINITIONS_PATH, { search: 'Showcase' });
+    await releaseMockAnswers(page, 'search');
+    await (await lateSearch).finished();
+    await waitForIdle(page);
+    // The full list has not answered yet
+    await expect(optionSearchSpinner(table)).toBeVisible();
+
+    await releaseMockAnswers(page, 'full list');
+    await expect(optionSearchSpinner(table)).toBeHidden();
     await input.click();
     await expect(page.getByRole('option').filter({ hasText: 'Call Activity Simple' })).toBeVisible();
+  });
+
+  test('a search that fails after the filter was cleared shows no error', async ({ page }) => {
+    await page.goto(`/processes/instances?bpmnProcessId=${PROCESS_ID}`);
+    const table = page.getByTestId('process-instances-table');
+    const input = processInput(table);
+    await expect(input).toHaveValue(PROCESS_NAME);
+    await waitForUrlFilters(page, { bpmnProcessId: PROCESS_ID });
+    // The mocks hold the search first and answer it with the failure once released
+    await holdMockAnswers(page, { name: 'search', path: DEFINITIONS_PATH, params: { search: 'Showcase' } });
+    await failMockRequests(page, { path: DEFINITIONS_PATH, params: { search: 'Showcase' }, status: 503 });
+
+    await input.click();
+    await typeSearch(page, input, 'Showcase');
+    const fullListRequest = await removeProcessFilterReloadingTheList(page, table);
+    expect((await fullListRequest.response())?.status()).toBe(200);
+    await input.click();
+    const fullListOnly = page.getByRole('option').filter({ hasText: 'Call Activity Simple' });
+    await expect(fullListOnly).toBeVisible();
+
+    const lateSearch = responseTo(page, DEFINITIONS_PATH, { search: 'Showcase' });
+    await releaseMockAnswers(page, 'search');
+    const late = await lateSearch;
+    expect(late.status()).toBe(503);
+    await late.finished();
+    await waitForIdle(page);
+
+    await expect(fullListOnly).toBeVisible();
+    await expect(page.getByText('Failed to fetch options')).toBeHidden();
+  });
+
+  test('typed searches which answer out of order show the newest one', async ({ page }) => {
+    await page.goto('/processes/instances');
+    const table = page.getByTestId('process-instances-table');
+    const input = processInput(table);
+    await expect(table.getByTestId('data-row').first()).toBeVisible();
+    await holdMockAnswers(page, { name: 'first', path: DEFINITIONS_PATH, params: { search: 'Showcase' } });
+
+    await input.click();
+    await typeSearch(page, input, 'Showcase');
+    const secondSearch = responseTo(page, DEFINITIONS_PATH, { search: 'Call' });
+    await input.fill('Call');
+    await (await secondSearch).finished();
+    const callResult = page.getByRole('option').filter({ hasText: 'Call Activity Simple' });
+    await expect(callResult).toBeVisible();
+
+    const lateSearch = responseTo(page, DEFINITIONS_PATH, { search: 'Showcase' });
+    await releaseMockAnswers(page, 'first');
+    await (await lateSearch).finished();
+    await waitForIdle(page);
+
+    await expect(input).toHaveValue('Call');
+    await expect(callResult).toBeVisible();
+    await expect(page.getByRole('option').filter({ hasText: PROCESS_NAME })).toHaveCount(0);
   });
 });

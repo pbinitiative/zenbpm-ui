@@ -42,7 +42,7 @@ export const SearchableSelect = <T,>({
   // Whether the input holds a search the user is typing, from the first keystroke until
   // an option is picked, the input is cleared or it loses focus
   const typingRef = useRef(false);
-  // The search the shown options were fetched for
+  // The newest search started: the options show its answer, or will once it arrives
   const lastSearchRef = useRef('');
   // Numbers the searches: only the newest one's answer is shown, so an older
   // search which answers late cannot replace the options of a newer one
@@ -74,6 +74,15 @@ export const SearchableSelect = <T,>({
   useEffect(() => {
     void doFetch('');
   }, [doFetch]);
+
+  // When the select goes away: no search is started after it, and none still running is shown
+  useEffect(
+    () => () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      searchCountRef.current += 1;
+    },
+    [],
+  );
 
   const handleInputChange = useCallback(
     (_: unknown, newInputValue: string, reason: AutocompleteInputChangeReason) => {
@@ -119,7 +128,7 @@ export const SearchableSelect = <T,>({
               ...params.InputProps,
               endAdornment: (
                 <>
-                  {loading ? <CircularProgress size={20} /> : null}
+                  {loading ? <CircularProgress size={20} data-testid="searchable-select-loading" /> : null}
                   {params.InputProps.endAdornment}
                 </>
               ),

@@ -16,6 +16,10 @@ export function trackListRequests(page: Page, path: string): URL[] {
 export const paramAfter = (requests: URL[], since: number, name: string) => () =>
   requests.length > since ? requests.at(-1)!.searchParams.get(name) : 'no request yet';
 
+/** Waits until the page has run its pending work: a task, then an idle moment of the main thread */
+export const waitForIdle = (page: Page) =>
+  page.evaluate(() => new Promise((resolve) => setTimeout(() => requestIdleCallback(() => resolve(null)), 0)));
+
 /**
  * Waits until a table has written its filters to the URL and the page is idle again.
  * TableWithFilters reads its own URL writes back when React Router commits them, and a
@@ -26,7 +30,7 @@ export async function waitForUrlFilters(page: Page, expected: Record<string, str
   for (const [name, value] of Object.entries(expected)) {
     await expect.poll(() => new URL(page.url()).searchParams.get(name)).toBe(value);
   }
-  await page.evaluate(() => new Promise((resolve) => requestIdleCallback(() => resolve(null))));
+  await waitForIdle(page);
 }
 
 /** Resolves with the response to the next request to `path` whose query has every one of `params` */
