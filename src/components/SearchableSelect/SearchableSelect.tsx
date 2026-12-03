@@ -39,9 +39,15 @@ export const SearchableSelect = <T,>({
   const [inputValue, setInputValue] = useState('');
   const [fetchError, setFetchError] = useState<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Whether the input holds a search the user is typing, from the first keystroke until
+  // an option is picked, the input is cleared or it loses focus
+  const typingRef = useRef(false);
+  // The search the shown options were fetched for
+  const lastSearchRef = useRef('');
 
   const doFetch = useCallback(
     async (search: string) => {
+      lastSearchRef.current = search;
       setLoading(true);
       try {
         const items = await fetchOptions(search);
@@ -65,9 +71,17 @@ export const SearchableSelect = <T,>({
 
   const handleInputChange = useCallback(
     (_: unknown, newInputValue: string, reason: AutocompleteInputChangeReason) => {
+      // A value changed from outside ('reset') would replace the text with its label:
+      // keep the user's search instead; the label comes back when the input loses focus.
+      if (reason === 'reset' && typingRef.current) return;
+      typingRef.current = reason === 'input';
       setInputValue(newInputValue);
-      if (reason !== 'input') return;
       if (debounceRef.current) clearTimeout(debounceRef.current);
+      if (reason !== 'input') {
+        // Emptied by a clear: list every option again rather than the last search's
+        if (newInputValue === '' && lastSearchRef.current !== '') void doFetch('');
+        return;
+      }
       debounceRef.current = setTimeout(() => void doFetch(newInputValue), DEBOUNCE_MS);
     },
     [doFetch],
@@ -86,6 +100,9 @@ export const SearchableSelect = <T,>({
       isOptionEqualToValue={(option, val) => getOptionKey(option) === getOptionKey(val)}
       onChange={(_, newValue) => onChange(newValue)}
       onInputChange={handleInputChange}
+      onBlur={() => {
+        typingRef.current = false;
+      }}
       noOptionsText={fetchError ?? t('noOptions') }
       renderInput={(params) => (
         <TextField

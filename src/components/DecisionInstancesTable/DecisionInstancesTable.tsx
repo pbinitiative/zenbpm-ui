@@ -6,7 +6,7 @@ import {
   TableWithFilters,
   type FilterValues,
 } from '@components/TableWithFilters';
-import { SearchableSelect } from '@components/SearchableSelect';
+import { SearchableIdSelect } from '@components/SearchableSelect';
 import type { PartitionedResponse } from '@components/PartitionedTable';
 import { getDecisionInstanceColumns } from './table/columns';
 import { getDecisionInstanceFilters } from './table/filters';
@@ -50,13 +50,23 @@ export const DecisionInstancesTable = ({
   const navigate = useNavigate();
   const [internalRefreshKey, setInternalRefreshKey] = useState(0);
   const [decisionDefinitions, setDecisionDefinitions] = useState<DecisionDefinitionOption[]>([]);
-  // Tracks the full DmnResourceDefinitionSimple selected in the decision filter
+  // The definition shown in the decision filter, as reported by it; only used to name the
+  // filter badge. The applied dmnResourceDefinitionId itself lives in the table's FilterValues.
   const [selectedDefinition, setSelectedDefinition] = useState<DmnResourceDefinitionSimple | null>(null);
 
   const fetchDecisionDefinitions = useCallback(
     (search: string) =>
       getDmnResourceDefinitions({ search: search || undefined, onlyLatest: true, size: 50 }).then(
         (data) => data.items || [],
+      ),
+    [],
+  );
+
+  // Looks up the definition of an id the filter got from elsewhere (URL, shared link)
+  const resolveDecisionDefinition = useCallback(
+    (dmnResourceDefinitionId: string) =>
+      getDmnResourceDefinitions({ dmnResourceDefinitionId, onlyLatest: true, size: 1 }).then(
+        (data) => data.items?.[0] ?? null,
       ),
     [],
   );
@@ -92,14 +102,32 @@ export const DecisionInstancesTable = ({
     void loadDecisionDefinitions();
   }, [dmnResourceDefinitionKey]);
 
+  const knownDecisionName = useCallback(
+    (dmnResourceDefinitionId: string) =>
+      decisionDefinitions.find((dd) => dd.dmnResourceDefinitionId === dmnResourceDefinitionId)?.dmnDefinitionName,
+    [decisionDefinitions],
+  );
+
+  // Shown in the decision filter for an applied id its lookup has not matched (pending, unknown, failed)
+  const getDecisionFallbackOption = useCallback(
+    (dmnResourceDefinitionId: string): DmnResourceDefinitionSimple => ({
+      key: `unresolved:${dmnResourceDefinitionId}`,
+      version: 0,
+      dmnResourceDefinitionId,
+      dmnDefinitionName: knownDecisionName(dmnResourceDefinitionId) ?? '',
+    }),
+    [knownDecisionName],
+  );
+
   const renderDecisionFilter = useCallback(
-    (_value: string | undefined, onChange: (value: string) => void) => (
-      <SearchableSelect<DmnResourceDefinitionSimple>
-        value={selectedDefinition}
-        onChange={(def) => {
-          setSelectedDefinition(def);
-          onChange(def?.dmnResourceDefinitionId ?? '');
-        }}
+    (value: string | undefined, onChange: (value: string) => void) => (
+      <SearchableIdSelect<DmnResourceDefinitionSimple>
+        value={value}
+        onChange={onChange}
+        getOptionId={(opt) => opt.dmnResourceDefinitionId}
+        resolveOption={resolveDecisionDefinition}
+        getFallbackOption={getDecisionFallbackOption}
+        onSelectedChange={setSelectedDefinition}
         fetchOptions={fetchDecisionDefinitions}
         getOptionLabel={(opt) => opt.dmnDefinitionName || opt.dmnResourceDefinitionId}
         getOptionSubtitle={(opt) =>
@@ -107,16 +135,18 @@ export const DecisionInstancesTable = ({
             ? opt.dmnResourceDefinitionId
             : undefined
         }
-        getOptionKey={(opt) => opt.key}
         label={t('decisions:fields.decisionDefinition')}
       />
     ),
-    [selectedDefinition]
+    [t, fetchDecisionDefinitions, resolveDecisionDefinition, getDecisionFallbackOption]
   );
 
   const getDecisionActiveLabel = useCallback(
-    (value: string) => selectedDefinition?.dmnDefinitionName ?? value,
-    [selectedDefinition]
+    (value: string) =>
+      (selectedDefinition?.dmnResourceDefinitionId === value && selectedDefinition.dmnDefinitionName) ||
+      knownDecisionName(value) ||
+      value,
+    [selectedDefinition, knownDecisionName]
   );
 
   // Fetch decision instances data using API service
