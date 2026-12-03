@@ -441,4 +441,28 @@ test.describe('Process Instances - process definition filter (PLA-438)', () => {
     await expect(callResult).toBeVisible();
     await expect(page.getByRole('option').filter({ hasText: PROCESS_NAME })).toHaveCount(0);
   });
+
+  test('picking an option typed by its whole name ends the search', async ({ page }) => {
+    const requests = trackListRequests(page, INSTANCES_PATH);
+    await page.goto('/processes/instances');
+    const table = page.getByTestId('process-instances-table');
+    const input = processInput(table);
+    await expect(table.getByTestId('data-row').first()).toBeVisible();
+
+    // The typed text is the option's label, so picking it does not change the text
+    await input.click();
+    const searched = responseTo(page, DEFINITIONS_PATH, { search: PROCESS_NAME });
+    await input.fill(PROCESS_NAME);
+    await searched;
+    await page.getByRole('option').filter({ hasText: PROCESS_NAME }).first().click();
+    await waitForUrlFilters(page, { bpmnProcessId: PROCESS_ID });
+    await expect(input).toBeFocused();
+
+    // The filter is cleared elsewhere while the field still has the focus
+    const since = requests.length;
+    await navigateInApp(page, '/processes/instances');
+    await expect.poll(paramAfter(requests, since, 'bpmnProcessId')).toBeNull();
+    await expect(table.getByTestId('filter-badge-bpmnProcessId')).toBeHidden();
+    await expect(input).toHaveValue('');
+  });
 });

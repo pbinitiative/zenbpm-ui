@@ -113,7 +113,12 @@ export const SearchableSelect = <T,>({
       filterOptions={(x) => x}
       getOptionLabel={getOptionLabel}
       isOptionEqualToValue={(option, val) => getOptionKey(option) === getOptionKey(val)}
-      onChange={(_, newValue) => onChange(newValue)}
+      onChange={(_, newValue) => {
+        // A pick ends the search, also when the typed text already was the option's label,
+        // for which MUI reports no input change
+        typingRef.current = false;
+        onChange(newValue);
+      }}
       onInputChange={handleInputChange}
       onBlur={() => {
         typingRef.current = false;
