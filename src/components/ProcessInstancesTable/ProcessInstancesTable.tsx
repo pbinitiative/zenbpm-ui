@@ -7,7 +7,7 @@ import {
   type FilterValues,
 } from '@components/TableWithFilters';
 import type { PartitionedResponse } from '@components/PartitionedTable';
-import { SearchableSelect } from '@components/SearchableSelect';
+import { SearchableIdSelect } from '@components/SearchableSelect';
 import { getProcessInstanceColumns } from './table/columns';
 import { getProcessInstanceFilters } from './table/filters';
 import {
@@ -68,8 +68,8 @@ export const ProcessInstancesTable = ({
   const navigate = useNavigate();
   const [internalRefreshKey, setInternalRefreshKey] = useState(0);
 
-  // Tracks the full ProcessDefinitionSimple selected in the process filter
-  // (the bpmnProcessId string is stored in FilterValues; this holds the object for the Autocomplete)
+  // The definition shown in the process filter, as reported by it; only used to name the
+  // filter badge. The applied bpmnProcessId itself lives in the table's FilterValues.
   const [selectedDefinition, setSelectedDefinition] = useState<ProcessDefinitionSimple | null>(null);
 
   // Map of bpmnProcessId -> bpmnProcessName (fetched separately because process instances don't include the name)
@@ -79,6 +79,15 @@ export const ProcessInstancesTable = ({
     (search: string) =>
       getProcessDefinitions({ search: search || undefined, onlyLatest: true, size: 50 }).then(
         (data) => data.items || [],
+      ),
+    [],
+  );
+
+  // Looks up the definition of a bpmnProcessId the filter got from elsewhere (URL, shared link)
+  const resolveProcessDefinition = useCallback(
+    (bpmnProcessId: string) =>
+      getProcessDefinitions({ bpmnProcessId, onlyLatest: true, size: 1 }).then(
+        (data) => data.items?.[0] ?? null,
       ),
     [],
   );
@@ -186,6 +195,25 @@ export const ProcessInstancesTable = ({
     [processDefinitionKey, parentProcessInstanceKey, refreshKey]
   );
 
+  // Name of a process from the map; an own-property check, since the id can come from the URL
+  // (`__proto__` must not find Object.prototype)
+  const knownProcessName = useCallback(
+    (bpmnProcessId: string) =>
+      Object.hasOwn(processNameMap, bpmnProcessId) ? processNameMap[bpmnProcessId] : undefined,
+    [processNameMap],
+  );
+
+  // Shown in the process filter for an applied id its lookup has not matched (pending, unknown, failed)
+  const getProcessFallbackOption = useCallback(
+    (bpmnProcessId: string): ProcessDefinitionSimple => ({
+      key: `unresolved:${bpmnProcessId}`,
+      version: 0,
+      bpmnProcessId,
+      bpmnProcessName: knownProcessName(bpmnProcessId),
+    }),
+    [knownProcessName],
+  );
+
   // Fetch latest process definitions (up to 100) to build a map of id->name.
   useEffect(() => {
     let aborted = false;
@@ -227,13 +255,14 @@ export const ProcessInstancesTable = ({
       getProcessInstanceFilters(t, {
         showProcessFilter: !processDefinitionKey,
         showIncludeChildProcesses: !parentProcessInstanceKey,
-        renderProcessFilter: (_value, onChange) => (
-          <SearchableSelect<ProcessDefinitionSimple>
-            value={selectedDefinition}
-            onChange={(def) => {
-              setSelectedDefinition(def);
-              onChange(def?.bpmnProcessId ?? '');
-            }}
+        renderProcessFilter: (value, onChange) => (
+          <SearchableIdSelect<ProcessDefinitionSimple>
+            value={value}
+            onChange={onChange}
+            getOptionId={(opt) => opt.bpmnProcessId}
+            resolveOption={resolveProcessDefinition}
+            getFallbackOption={getProcessFallbackOption}
+            onSelectedChange={setSelectedDefinition}
             fetchOptions={fetchProcessDefinitions}
             getOptionLabel={(opt) => opt.bpmnProcessName || opt.bpmnProcessId}
             getOptionSubtitle={(opt) =>
@@ -241,15 +270,26 @@ export const ProcessInstancesTable = ({
                 ? opt.bpmnProcessId
                 : undefined
             }
-            getOptionKey={(opt) => opt.key}
             label={t('processes:dialogs.startInstance.selectProcess')}
           />
         ),
         getProcessActiveLabel: (bpmnProcessId) =>
-          selectedDefinition?.bpmnProcessName || bpmnProcessId,
+          (selectedDefinition?.bpmnProcessId === bpmnProcessId && selectedDefinition.bpmnProcessName) ||
+          knownProcessName(bpmnProcessId) ||
+          bpmnProcessId,
         activityIds,
       }),
-    [t, processDefinitionKey, parentProcessInstanceKey, activityIds, selectedDefinition]
+    [
+      t,
+      processDefinitionKey,
+      parentProcessInstanceKey,
+      activityIds,
+      selectedDefinition,
+      knownProcessName,
+      fetchProcessDefinitions,
+      resolveProcessDefinition,
+      getProcessFallbackOption,
+    ]
   );
 
   // Handlers

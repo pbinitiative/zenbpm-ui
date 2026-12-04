@@ -39,20 +39,32 @@ export const SearchableSelect = <T,>({
   const [inputValue, setInputValue] = useState('');
   const [fetchError, setFetchError] = useState<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Whether the input holds a search the user is typing, from the first keystroke until
+  // an option is picked, the input is cleared or it loses focus
+  const typingRef = useRef(false);
+  // The newest search started: the options show its answer, or will once it arrives
+  const lastSearchRef = useRef('');
+  // Numbers the searches: only the newest one's answer is shown, so an older
+  // search which answers late cannot replace the options of a newer one
+  const searchCountRef = useRef(0);
 
   const doFetch = useCallback(
     async (search: string) => {
+      const searchNumber = ++searchCountRef.current;
+      lastSearchRef.current = search;
       setLoading(true);
       try {
         const items = await fetchOptions(search);
+        if (searchNumber !== searchCountRef.current) return;
         setOptions(items);
         setFetchError(null);
       } catch (err: unknown) {
+        if (searchNumber !== searchCountRef.current) return;
         console.error('Failed to fetch options:', err);
         setOptions([]);
         setFetchError(t('errors.failedToFetchOptions'));
       } finally {
-        setLoading(false);
+        if (searchNumber === searchCountRef.current) setLoading(false);
       }
     },
     [fetchOptions, t],
@@ -63,11 +75,28 @@ export const SearchableSelect = <T,>({
     void doFetch('');
   }, [doFetch]);
 
+  // When the select goes away: no search is started after it, and none still running is shown
+  useEffect(
+    () => () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      searchCountRef.current += 1;
+    },
+    [],
+  );
+
   const handleInputChange = useCallback(
     (_: unknown, newInputValue: string, reason: AutocompleteInputChangeReason) => {
+      // A value changed from outside ('reset') would replace the text with its label:
+      // keep the user's search instead; the label comes back when the input loses focus.
+      if (reason === 'reset' && typingRef.current) return;
+      typingRef.current = reason === 'input';
       setInputValue(newInputValue);
-      if (reason !== 'input') return;
       if (debounceRef.current) clearTimeout(debounceRef.current);
+      if (reason !== 'input') {
+        // Emptied by a clear: list every option again rather than the last search's
+        if (newInputValue === '' && lastSearchRef.current !== '') void doFetch('');
+        return;
+      }
       debounceRef.current = setTimeout(() => void doFetch(newInputValue), DEBOUNCE_MS);
     },
     [doFetch],
@@ -84,8 +113,16 @@ export const SearchableSelect = <T,>({
       filterOptions={(x) => x}
       getOptionLabel={getOptionLabel}
       isOptionEqualToValue={(option, val) => getOptionKey(option) === getOptionKey(val)}
-      onChange={(_, newValue) => onChange(newValue)}
+      onChange={(_, newValue) => {
+        // A pick ends the search, also when the typed text already was the option's label,
+        // for which MUI reports no input change
+        typingRef.current = false;
+        onChange(newValue);
+      }}
       onInputChange={handleInputChange}
+      onBlur={() => {
+        typingRef.current = false;
+      }}
       noOptionsText={fetchError ?? t('noOptions') }
       renderInput={(params) => (
         <TextField
@@ -96,7 +133,7 @@ export const SearchableSelect = <T,>({
               ...params.InputProps,
               endAdornment: (
                 <>
-                  {loading ? <CircularProgress size={20} /> : null}
+                  {loading ? <CircularProgress size={20} data-testid="searchable-select-loading" /> : null}
                   {params.InputProps.endAdornment}
                 </>
               ),
