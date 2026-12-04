@@ -16,6 +16,7 @@ if (liveURL.protocol !== 'http:' && liveURL.protocol !== 'https:') {
 export default defineConfig({
   testDir: './e2e/live',
   globalSetup: './e2e/live/global-setup.ts',
+  globalTeardown: './e2e/live/global-teardown.ts',
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
