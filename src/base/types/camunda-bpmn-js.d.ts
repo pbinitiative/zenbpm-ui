@@ -6,9 +6,6 @@ declare module 'camunda-bpmn-js/lib/camunda-platform/Modeler' {
     propertiesPanel?: {
       parent: HTMLElement;
     };
-    keyboard?: {
-      bindTo?: Document | HTMLElement;
-    };
     additionalModules?: unknown[];
   }
 
@@ -29,9 +26,6 @@ declare module 'camunda-bpmn-js/lib/camunda-cloud/Modeler' {
     container?: HTMLElement;
     propertiesPanel?: {
       parent: HTMLElement;
-    };
-    keyboard?: {
-      bindTo?: Document | HTMLElement;
     };
     additionalModules?: unknown[];
   }

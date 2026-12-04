@@ -101,9 +101,6 @@ export function useDmnEditor({
           },
           additionalModules: [DmnPropertiesPanelModule, DmnPropertiesProviderModule],
         },
-        keyboard: {
-          bindTo: document,
-        },
       });
 
       modelerRef.current = modeler;

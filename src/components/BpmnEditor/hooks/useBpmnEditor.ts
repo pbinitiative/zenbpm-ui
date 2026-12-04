@@ -183,9 +183,6 @@ export function useBpmnEditor({
         propertiesPanel: {
           parent: propertiesPanelRef.current,
         },
-        keyboard: {
-          bindTo: document,
-        },
         additionalModules: [
           BpmnPropertiesPanelModule,
           BpmnPropertiesProviderModule,
