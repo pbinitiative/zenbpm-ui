@@ -3,6 +3,7 @@ import { appendTaskToNewProcess, changeElement } from '../helpers/processDesigne
 import { fillEntry, openGroup } from '../helpers/propertiesPanel.ts';
 import { addListener } from '../helpers/executionListeners.ts';
 import {
+  cancelIfActive,
   completeJob,
   deployAndStartDesignedProcess,
   enterVariables,
@@ -86,34 +87,38 @@ test('a service task runs its start listener, its own job and its end listener, 
 
 // The job of a listener on a user task carries the element type USER_TASK, as
 // the user task's own job does. Nobody is assigned to a listener's job. The
-// test completes the user task, so that the instance does not wait for a person
-// in the shared environment.
+// test completes the user task, and cancels the instance when it fails before,
+// so that the instance does not wait for a person in the shared environment.
 test("a user task offers Assign for its own job and not for the job of its start listener", async ({ page }) => {
   await appendTaskToNewProcess(page, TASK_ID);
   await changeElement(page, 'User task');
   await addListener(page, TASK_ID, { eventType: 'start', type: START_LISTENER_TYPE });
   const instanceKey = await deployAndStartDesignedProcess(page);
 
-  const listener = await waitForJobRow(page, START_LISTENER_TYPE);
-  await expect(listener.getByTestId('job-listener-chip')).toHaveText('Start listener');
-  expect((await jobsOf(page, instanceKey)).map((job) => [job.elementType, job.listenerEventType])).toEqual([['USER_TASK', 'start']]);
-  await listener.getByRole('button', { name: 'Row actions' }).click();
-  await expect(page.getByRole('menuitem', { name: 'Update Retries' })).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: 'Assign' })).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  try {
+    const listener = await waitForJobRow(page, START_LISTENER_TYPE);
+    await expect(listener.getByTestId('job-listener-chip')).toHaveText('Start listener');
+    expect((await jobsOf(page, instanceKey)).map((job) => [job.elementType, job.listenerEventType])).toEqual([['USER_TASK', 'start']]);
+    await listener.getByRole('button', { name: 'Row actions' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Update Retries' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Assign' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
 
-  await listener.getByRole('button', { name: 'Complete' }).click();
-  await completeJob(page, page.getByRole('dialog'));
+    await listener.getByRole('button', { name: 'Complete' }).click();
+    await completeJob(page, page.getByRole('dialog'));
 
-  // the user task's own job, created once its start listener is done
-  await waitForJobRow(page, START_LISTENER_TYPE, 'Completed');
-  const ownJob = jobRows(page).filter({ hasNot: page.getByTestId('job-listener-chip') });
-  await expect(ownJob).toHaveCount(1);
-  await ownJob.getByRole('button', { name: 'Row actions' }).click();
-  await expect(page.getByRole('menuitem', { name: 'Assign' })).toBeVisible();
-  await page.keyboard.press('Escape');
+    // the user task's own job, created once its start listener is done
+    await waitForJobRow(page, START_LISTENER_TYPE, 'Completed');
+    const ownJob = jobRows(page).filter({ hasNot: page.getByTestId('job-listener-chip') });
+    await expect(ownJob).toHaveCount(1);
+    await ownJob.getByRole('button', { name: 'Row actions' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Assign' })).toBeVisible();
+    await page.keyboard.press('Escape');
 
-  await ownJob.getByRole('button', { name: 'Complete' }).click();
-  await completeJob(page, page.getByRole('dialog'));
-  await expect.poll(async () => instanceState(page, instanceKey), { timeout: 15_000 }).toBe('completed');
+    await ownJob.getByRole('button', { name: 'Complete' }).click();
+    await completeJob(page, page.getByRole('dialog'));
+    await expect.poll(async () => instanceState(page, instanceKey), { timeout: 15_000 }).toBe('completed');
+  } finally {
+    await cancelIfActive(page, instanceKey);
+  }
 });

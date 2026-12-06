@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { appendElement, changeElement, createProcess, selectShape } from '../helpers/processDesigner.ts';
 import { ONE_SHOT_TIMER_TYPES, editTimerExpression } from '../helpers/eventProperties.ts';
-import { cancelInstance, deployAndStartDesignedProcess, instanceState } from '../helpers/listenerProcesses.ts';
+import { cancelIfActive, deployAndStartDesignedProcess, instanceState } from '../helpers/listenerProcesses.ts';
 
 const TIMER_ID = 'Wait_until';
 
@@ -10,7 +10,8 @@ const TIMER_ID = 'Wait_until';
 // due at what it evaluated to. The instance shows that date among its timers.
 // The variable names its offset, so the moment is the same whatever the time
 // zone of the engine. The timer is due only in 2099, so the test cancels the
-// instance, which would otherwise wait in the shared environment until then.
+// instance, whether its checks pass or fail. It would otherwise wait in the
+// shared environment until then.
 test('a timer whose date is a FEEL expression is due at the date a variable of the instance holds', async ({ page }) => {
   await createProcess(page);
   await appendElement(page, 'Start', 'Append intermediate/boundary event', TIMER_ID);
@@ -20,13 +21,15 @@ test('a timer whose date is a FEEL expression is due at the date a variable of t
   await editTimerExpression(page, 'timeDate', 'dueAt', ONE_SHOT_TIMER_TYPES);
   const instanceKey = await deployAndStartDesignedProcess(page, '{"dueAt": "2099-11-30T14:30:00+01:00"}');
 
-  await page.goto(`/process-instances/${instanceKey}?tab=events&eventType=timers`);
-  const row = page.getByTestId('timer-subscriptions-table').locator('tbody tr').filter({ hasText: TIMER_ID });
-  await expect(row).toBeVisible({ timeout: 15_000 });
-  await expect(row).toContainText('Created');
-  await expect(row).toContainText(await shownDate(page, '2099-11-30T13:30:00Z'));
-
-  await cancelInstance(page, instanceKey);
+  try {
+    await page.goto(`/process-instances/${instanceKey}?tab=events&eventType=timers`);
+    const row = page.getByTestId('timer-subscriptions-table').locator('tbody tr').filter({ hasText: TIMER_ID });
+    await expect(row).toBeVisible({ timeout: 15_000 });
+    await expect(row).toContainText('Created');
+    await expect(row).toContainText(await shownDate(page, '2099-11-30T13:30:00Z'));
+  } finally {
+    await cancelIfActive(page, instanceKey);
+  }
   await expect.poll(async () => instanceState(page, instanceKey), { timeout: 15_000 }).toBe('terminated');
 });
 

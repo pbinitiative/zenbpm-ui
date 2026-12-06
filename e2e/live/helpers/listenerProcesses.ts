@@ -92,8 +92,15 @@ export async function instanceState(page: Page, instanceKey: string): Promise<st
   return instance.state;
 }
 
-/** Cancels the instance. A refused cancel fails the test. */
-export async function cancelInstance(page: Page, instanceKey: string): Promise<void> {
+/**
+ * Cancels the instance unless it has ended, so that a test which fails half-way
+ * leaves nothing waiting in the shared environment. A refused cancel fails the
+ * test.
+ */
+export async function cancelIfActive(page: Page, instanceKey: string): Promise<void> {
+  if (await instanceState(page, instanceKey) !== 'active') {
+    return;
+  }
   const path = `/v1/process-instances/${instanceKey}/cancel`;
   const response = await page.request.post(path);
   expect(response.ok(), `POST ${path} returned ${response.status()}`).toBe(true);
