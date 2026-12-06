@@ -135,7 +135,7 @@ pnpm test:e2e:live e2e/live/elements/user_task
 E2E_BASE_URL=http://localhost:3000 pnpm test:e2e:live e2e/live/elements --workers=4
 ```
 
-The existing live global setup supplies the run prefix and deploys shared fixtures. The global teardown cancels the instances the run left active.
+The existing live global setup supplies the run prefix and deploys shared fixtures.
 Each process also gets a random suffix, so versions and IDs are isolated across
 tests, retries and workers.
 

@@ -92,6 +92,13 @@ export async function instanceState(page: Page, instanceKey: string): Promise<st
   return instance.state;
 }
 
+/** Cancels the instance. A refused cancel fails the test. */
+export async function cancelInstance(page: Page, instanceKey: string): Promise<void> {
+  const path = `/v1/process-instances/${instanceKey}/cancel`;
+  const response = await page.request.post(path);
+  expect(response.ok(), `POST ${path} returned ${response.status()}`).toBe(true);
+}
+
 export async function instanceVariables(page: Page, instanceKey: string): Promise<Record<string, unknown>> {
   const { variables } = await readFromEngine<{ variables?: unknown }>(page, `/v1/process-instances/${instanceKey}`);
   // the engine always names the variables of an instance, as an object which

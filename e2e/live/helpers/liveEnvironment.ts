@@ -1,4 +1,3 @@
-import type { FullConfig } from '@playwright/test';
 import { validateProcessRunPrefix } from './processNaming.ts';
 
 export const LIVE_DEPLOYMENTS_ENV = 'ZENBPM_E2E_DEPLOYMENTS';
@@ -118,13 +117,4 @@ export function processDefinitionUrl(
   const deployment = getLiveDeploymentManifest()[processName];
   const search = query ? `?${new URLSearchParams(query).toString()}` : '';
   return `/process-definitions/${deployment.processDefinitionKey}${search}`;
-}
-
-/** The target of the live project, which globalSetup and globalTeardown call too. */
-export function liveBaseURL(config: FullConfig): string {
-  const baseURL = config.projects[0]?.use.baseURL;
-  if (typeof baseURL !== 'string' || !baseURL) {
-    throw new Error('The live Playwright project must configure use.baseURL.');
-  }
-  return baseURL;
 }

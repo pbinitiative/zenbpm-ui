@@ -121,13 +121,6 @@ the backend are passed to the tests internally and require no repository
 variables. Because this mutates the target environment, do not point the live
 suite at production.
 
-When the run ends, `globalTeardown` cancels every instance of the run's
-processes that is still active, whether its test passed or failed. A test may
-leave a user task or a job waiting, and nobody would complete it: on dev it
-would stay active for good and keep the job alerts of ZenBPM firing. The run
-fails when an instance stays active. A run that is killed before its teardown,
-such as a cancelled or timed-out job, leaves its instances behind.
-
 ### Build metadata
 
 The application footer displays the UI build version and 12-character commit alongside the metadata returned by `GET /system/status`. The System Status page shows version, commit, branch, and build time for both ZenBPM and the UI. Frontend metadata is embedded when Vite starts or builds; the browser never invokes Git.

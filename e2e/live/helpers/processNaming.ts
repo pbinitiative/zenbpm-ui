@@ -129,11 +129,6 @@ export function createProcessRunPrefix(options: PrefixOptions = {}): string {
   return prefix;
 }
 
-/** What the ids of all processes of the run start with. */
-export function runProcessIdPrefix(runPrefix: string): string {
-  return `e2e_${runPrefix}`;
-}
-
 export function getProcessRunPrefix(): string {
   const prefix = process.env[PROCESS_RUN_PREFIX_ENV];
 
@@ -171,7 +166,7 @@ export function createUniqueProcessIdentity(
 
   // A BPMN/XML id cannot start with a digit, while the visible process name can
   // use the exact timestamp prefix requested for live test resources.
-  const processId = `${runProcessIdPrefix(runPrefix)}${idParts.join('_')}`;
+  const processId = `e2e_${runPrefix}${idParts.join('_')}`;
   if (!XML_ID_PATTERN.test(processId)) {
     throw new Error(`Generated process id is not a valid BPMN/XML id: ${processId}`);
   }

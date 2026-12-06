@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { request, type FullConfig } from '@playwright/test';
 import { deployLiveResources } from './helpers/liveDeployment.ts';
-import { liveBaseURL, setLiveDeploymentManifest } from './helpers/liveEnvironment.ts';
+import { setLiveDeploymentManifest } from './helpers/liveEnvironment.ts';
 import {
   createProcessRunPrefix,
   PROCESS_RUN_PREFIX_ENV,
@@ -23,7 +23,12 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
 
   console.log(`[globalSetup] Process run prefix: ${processRunPrefix}`);
 
-  const api = await request.newContext({ baseURL: liveBaseURL(config) });
+  const baseURL = config.projects[0]?.use.baseURL;
+  if (typeof baseURL !== 'string' || !baseURL) {
+    throw new Error('The live Playwright project must configure use.baseURL.');
+  }
+
+  const api = await request.newContext({ baseURL });
   try {
     const manifest = await deployLiveResources(api, {
       gatewayBpmn: GATEWAY_BPMN,

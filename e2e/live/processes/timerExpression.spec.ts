@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { appendElement, changeElement, createProcess, selectShape } from '../helpers/processDesigner.ts';
 import { ONE_SHOT_TIMER_TYPES, editTimerExpression } from '../helpers/eventProperties.ts';
-import { deployAndStartDesignedProcess } from '../helpers/listenerProcesses.ts';
+import { cancelInstance, deployAndStartDesignedProcess, instanceState } from '../helpers/listenerProcesses.ts';
 
 const TIMER_ID = 'Wait_until';
 
@@ -9,7 +9,8 @@ const TIMER_ID = 'Wait_until';
 // variables of the instance when the token reaches the event, and the timer is
 // due at what it evaluated to. The instance shows that date among its timers.
 // The variable names its offset, so the moment is the same whatever the time
-// zone of the engine.
+// zone of the engine. The timer is due only in 2099, so the test cancels the
+// instance, which would otherwise wait in the shared environment until then.
 test('a timer whose date is a FEEL expression is due at the date a variable of the instance holds', async ({ page }) => {
   await createProcess(page);
   await appendElement(page, 'Start', 'Append intermediate/boundary event', TIMER_ID);
@@ -24,6 +25,9 @@ test('a timer whose date is a FEEL expression is due at the date a variable of t
   await expect(row).toBeVisible({ timeout: 15_000 });
   await expect(row).toContainText('Created');
   await expect(row).toContainText(await shownDate(page, '2099-11-30T13:30:00Z'));
+
+  await cancelInstance(page, instanceKey);
+  await expect.poll(async () => instanceState(page, instanceKey), { timeout: 15_000 }).toBe('terminated');
 });
 
 /** The moment as the page shows a date, in the time zone of the browser. */

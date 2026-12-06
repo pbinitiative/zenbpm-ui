@@ -85,7 +85,9 @@ test('a service task runs its start listener, its own job and its end listener, 
 });
 
 // The job of a listener on a user task carries the element type USER_TASK, as
-// the user task's own job does. Nobody is assigned to a listener's job.
+// the user task's own job does. Nobody is assigned to a listener's job. The
+// test completes the user task, so that the instance does not wait for a person
+// in the shared environment.
 test("a user task offers Assign for its own job and not for the job of its start listener", async ({ page }) => {
   await appendTaskToNewProcess(page, TASK_ID);
   await changeElement(page, 'User task');
@@ -109,4 +111,9 @@ test("a user task offers Assign for its own job and not for the job of its start
   await expect(ownJob).toHaveCount(1);
   await ownJob.getByRole('button', { name: 'Row actions' }).click();
   await expect(page.getByRole('menuitem', { name: 'Assign' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await ownJob.getByRole('button', { name: 'Complete' }).click();
+  await completeJob(page, page.getByRole('dialog'));
+  await expect.poll(async () => instanceState(page, instanceKey), { timeout: 15_000 }).toBe('completed');
 });
