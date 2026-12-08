@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { createUniqueProcessIdentity } from '../helpers/processNaming.ts';
 import {
   expectAppShell,
@@ -70,6 +70,28 @@ async function uploadDmn(page: Page, xml: string): Promise<void> {
   });
 }
 
+/** Clicks Refresh and waits for the definitions list it loads */
+async function refreshList(page: Page): Promise<void> {
+  const listed = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'GET' && /\/v1\/dmn-resource-definitions\?/.test(response.url()),
+  );
+  await page.getByTestId('refresh-button').click();
+  await listed;
+}
+
+/**
+ * Waits until the table lists `count` rows, refreshing it while it does not:
+ * the table loads once and does not poll, and in a cluster that load may reach
+ * a node which has not applied the deployment yet.
+ */
+async function expectListedAfterRefresh(page: Page, rows: Locator, count: number): Promise<void> {
+  await expect(async () => {
+    if ((await rows.count()) !== count) await refreshList(page);
+    await expect(rows).toHaveCount(count, { timeout: 1_000 });
+  }).toPass({ timeout: 30_000 });
+}
+
 test('uploading the same DMN twice reports a new version, then the unchanged one', async ({ page }) => {
   const { definitionsId, xml } = runScopedDmn();
   await page.goto('/decisions/definitions?onlyLatest=true');
@@ -89,7 +111,7 @@ test('uploading the same DMN twice reports a new version, then the unchanged one
   await snackbar.getByRole('button', { name: 'Close' }).click();
   await expect(snackbar).toBeHidden();
   // The engine checks a redeployment against the version it can read, so wait for it to be listed
-  await expect(rows).toHaveCount(1, { timeout: 30_000 });
+  await expectListedAfterRefresh(page, rows, 1);
 
   // HTTP 200: identical content reuses version 1
   await uploadDmn(page, xml);
@@ -98,7 +120,8 @@ test('uploading the same DMN twice reports a new version, then the unchanged one
   });
   await expect(snackbar).toHaveClass(/MuiAlert-colorInfo/);
 
-  await page.getByTestId('refresh-button').click();
+  // A list loaded after the second upload still holds version 1 only
+  await refreshList(page);
   await expect(rows).toHaveCount(1);
   await expect(rows.getByTestId('cell-version')).toHaveText('v1');
 });
