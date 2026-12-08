@@ -26,5 +26,5 @@ export interface SnackbarState {
   open: boolean;
   message: string;
   link?: ConsoleMessageLink;
-  severity: 'success' | 'error';
+  severity: 'success' | 'info' | 'error';
 }

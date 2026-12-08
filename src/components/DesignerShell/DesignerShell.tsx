@@ -193,7 +193,12 @@ export const DesignerShell = ({
         onClose={onCloseSnackbar}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
       >
-        <Alert onClose={onCloseSnackbar} severity={snackbar.severity} sx={{ width: '100%' }}>
+        <Alert
+          onClose={onCloseSnackbar}
+          severity={snackbar.severity}
+          sx={{ width: '100%' }}
+          data-testid={`${designerPrefix}-snackbar`}
+        >
           {snackbar.message}
           {snackbar.link && <Box component="span" ml=".3em"><Link to={snackbar.link.url}>{snackbar.link.text}</Link></Box>}
         </Alert>

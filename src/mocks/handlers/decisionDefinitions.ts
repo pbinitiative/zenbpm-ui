@@ -394,6 +394,76 @@ if (typeof window !== 'undefined') {
 const findDecisionDefinitionByKey = (key: string) =>
   decisionDefinitions.find((dd) => dd.key === key);
 
+/** The DMN document, or nothing when the text is not well-formed XML */
+const parseXml = (xml: string): Document | undefined => {
+  const document = new DOMParser().parseFromString(xml, 'application/xml');
+  return document.getElementsByTagName('parsererror').length > 0 ? undefined : document;
+};
+
+/**
+ * A canonical form of the XML, close to the engine's normalization
+ * (`pkg/xmlutil` in zenbpm): attribute order, quote style and whitespace
+ * between elements do not count; text, comments and prefixes do.
+ */
+const canonicalXml = (node: Node): string => {
+  if (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE) {
+    return JSON.stringify(node.nodeValue ?? '');
+  }
+  if (node.nodeType === Node.COMMENT_NODE) return `<!--${node.nodeValue ?? ''}-->`;
+  if (node.nodeType === Node.PROCESSING_INSTRUCTION_NODE) return `<?${(node as ProcessingInstruction).target}?>`;
+  if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_NODE) return '';
+
+  const children = Array.from(node.childNodes);
+  const hasElementChildren = children.some((child) => child.nodeType === Node.ELEMENT_NODE);
+  const content = children
+    .filter((child) => !(hasElementChildren && child.nodeType === Node.TEXT_NODE && !child.nodeValue?.trim()))
+    .map(canonicalXml)
+    .join('');
+  if (node.nodeType === Node.DOCUMENT_NODE) return content;
+
+  const element = node as Element;
+  const attributes = Array.from(element.attributes)
+    .map((attribute) => `${attribute.name}=${JSON.stringify(attribute.value)}`)
+    .sort()
+    .join(' ');
+  return `<${element.tagName} ${attributes}>${content}</${element.tagName}>`;
+};
+
+/**
+ * Deploys like the engine: a document which is no XML or whose root has no
+ * id is refused, content identical to the latest version of the same
+ * definitions id reuses that version, anything else adds a version. Unlike
+ * the engine it does not check the decisions themselves.
+ */
+const deployDmnResource = (xml: string) => {
+  const document = parseXml(xml);
+  const definitionId = document?.documentElement.getAttribute('id');
+  if (!document || !definitionId) return undefined;
+
+  const versions = decisionDefinitions.filter((dd) => dd.decisionDefinitionId === definitionId);
+  const latest = versions.reduce<MockDecisionDefinition | undefined>(
+    (found, dd) => (!found || dd.version > found.version ? dd : found),
+    undefined
+  );
+  const latestDocument = latest?.dmnData !== undefined ? parseXml(latest.dmnData) : undefined;
+  if (latest && latestDocument && canonicalXml(latestDocument) === canonicalXml(document)) {
+    return { definition: latest, created: false };
+  }
+
+  const nextKey = decisionDefinitions.reduce((max, dd) => (BigInt(dd.key) > max ? BigInt(dd.key) : max), 0n) + 1n;
+  const definition: MockDecisionDefinition = {
+    key: nextKey.toString(),
+    version: (latest?.version ?? 0) + 1,
+    decisionDefinitionId: definitionId,
+    // The engine answers a missing name with an empty one
+    name: document.documentElement.getAttribute('name') ?? '',
+    resourceName: `${definitionId}.dmn`,
+    dmnData: xml,
+  };
+  decisionDefinitions.push(definition);
+  return { definition, created: true };
+};
+
 export const decisionDefinitionHandlers = [
   // GET /decision-definitions - List decision definitions
   http.get(
@@ -451,16 +521,6 @@ export const decisionDefinitionHandlers = [
         resourceName: definition.resourceName,
         dmnData: definition.dmnData,
       });
-    })
-  ),
-
-  // POST /decision-definitions - Deploy a new decision definition
-  http.post(
-    `${BASE_URL}/decision-definitions`,
-    withValidation(async () => {
-      const newKey = `${Date.now()}`;
-
-      return HttpResponse.json({ decisionDefinitionKey: newKey }, { status: 201 });
     })
   ),
 
@@ -670,6 +730,25 @@ export const decisionDefinitionHandlers = [
         resourceName: definition.resourceName,
         dmnData: definition.dmnData,
       });
+    })
+  ),
+
+  // POST /dmn-resource-definitions - Deploy a DMN resource: 201 for a new version, 200 for unchanged content, 400 for no DMN
+  http.post(
+    `${BASE_URL}/dmn-resource-definitions`,
+    withValidation(async ({ request }) => {
+      const deployment = deployDmnResource(await request.text());
+      if (!deployment) {
+        return HttpResponse.json(
+          { code: 'BAD_REQUEST', message: 'The DMN resource is not well-formed XML or has no definitions id' },
+          { status: 400 }
+        );
+      }
+
+      return HttpResponse.json(
+        { dmnResourceDefinitionKey: deployment.definition.key },
+        { status: deployment.created ? 201 : 200 }
+      );
     })
   ),
 ];

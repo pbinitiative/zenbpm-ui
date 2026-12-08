@@ -1,7 +1,8 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ns } from '@base/i18n';
-import { getDmnResourceDefinition, createDmnResourceDefinition } from '@base/openapi';
+import { getDmnResourceDefinition, deployDmnResourceDefinition } from '@base/openapi';
+import { useDmnDeploymentMessage } from '@base/hooks/useDmnDeploymentMessage';
 import type { DmnEditorRef } from '@components/DmnEditor';
 import {
   type EditorMode,
@@ -44,6 +45,7 @@ export function useDecisionDesigner({
 }: UseDecisionDesignerOptions): UseDecisionDesignerResult {
   const { t } = useTranslation([ns.common, ns.designer]);
   const editorRef = useRef<DmnEditorRef>(null);
+  const deploymentMessage = useDmnDeploymentMessage();
 
   const [deploying, setDeploying] = useState(false);
   const [loadingDefinition, setLoadingDefinition] = useState(false);
@@ -157,26 +159,16 @@ export function useDecisionDesigner({
       }
 
       const blob = new Blob([xml], { type: 'application/xml' });
-      const result = await createDmnResourceDefinition(blob);
+      const result = await deployDmnResourceDefinition(blob);
 
-      // Fetch full definition details to get version info
-      let definitionDetails: { version?: number; dmnResourceDefinitionId?: string; name?: string } | undefined;
-      if (result?.dmnResourceDefinitionKey) {
-        try {
-          const details = await getDmnResourceDefinition(result.dmnResourceDefinitionKey);
-          definitionDetails = details;
-        } catch {
-          // Ignore - we'll just show the key without version
-        }
-      }
-
-      // Log success with details and link
-      const successMessage = t('designer:messages.deploySuccess');
-      const version = definitionDetails?.version;
-      const dmnId = definitionDetails?.dmnResourceDefinitionId;
-      const name = definitionDetails?.name;
+      // Log the outcome with details and link
+      const { message, severity } = deploymentMessage(result);
+      const { key, definition } = result;
+      const version = definition?.version;
+      const dmnId = definition?.dmnResourceDefinitionId;
+      const name = definition?.dmnDefinitionName;
       const detailsText = [
-        `Key: ${result?.dmnResourceDefinitionKey || 'unknown'}`,
+        `Key: ${key}`,
         version !== undefined ? `Version: ${version}` : null,
         dmnId ? `DMN Resource ID: ${dmnId}` : null,
         name ? `Name: ${name}` : null,
@@ -184,22 +176,20 @@ export function useDecisionDesigner({
         .filter(Boolean)
         .join('\n');
 
-      const link = result?.dmnResourceDefinitionKey
-        ? {
-          text: `${t('common:actions.open')} v${version ?? '?'}`,
-          url: `/decision-definitions/${result.dmnResourceDefinitionKey}`,
-        }
-        : undefined;
-      addConsoleMessage('success', successMessage, {
+      const link = {
+        text: `${t('common:actions.open')} v${version ?? '?'}`,
+        url: `/decision-definitions/${key}`,
+      };
+      addConsoleMessage(severity, message, {
         details: detailsText,
         link: link,
       });
 
       setSnackbar({
         open: true,
-        message: successMessage,
+        message,
         link: link,
-        severity: 'success',
+        severity,
       });
 
       setInitialXml(xml);
@@ -252,7 +242,7 @@ export function useDecisionDesigner({
     } finally {
       setDeploying(false);
     }
-  }, [t, editorMode, xmlContent, addConsoleMessage, designerPrefix]);
+  }, [t, editorMode, xmlContent, addConsoleMessage, designerPrefix, deploymentMessage]);
 
   // Handle file upload
   const handleFileUpload = useCallback(
