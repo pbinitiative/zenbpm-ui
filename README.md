@@ -121,6 +121,10 @@ the backend are passed to the tests internally and require no repository
 variables. Because this mutates the target environment, do not point the live
 suite at production.
 
+The specs in `e2e/live/api` call the REST API of the target through the UI's
+`/v1` proxy, without the UI, for features the UI offers no action for yet, such
+as archiving and deleting a process. They need a backend with those endpoints.
+
 ### Build metadata
 
 The application footer displays the UI build version and 12-character commit alongside the metadata returned by `GET /system/status`. The System Status page shows version, commit, branch, and build time for both ZenBPM and the UI. Frontend metadata is embedded when Vite starts or builds; the browser never invokes Git.
