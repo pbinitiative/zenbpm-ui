@@ -70,14 +70,18 @@ async function uploadDmn(page: Page, xml: string): Promise<void> {
   });
 }
 
-/** Clicks Refresh and waits for the definitions list it loads */
-async function refreshList(page: Page): Promise<void> {
+interface ListedDefinitions {
+  items: { dmnResourceDefinitionId: string; version: number }[];
+}
+
+/** Clicks Refresh and returns the definitions list it loads, read to its end */
+async function refreshList(page: Page): Promise<ListedDefinitions> {
   const listed = page.waitForResponse(
     (response) =>
       response.request().method() === 'GET' && /\/v1\/dmn-resource-definitions\?/.test(response.url()),
   );
   await page.getByTestId('refresh-button').click();
-  await listed;
+  return (await (await listed).json()) as ListedDefinitions;
 }
 
 /**
@@ -120,8 +124,15 @@ test('uploading the same DMN twice reports a new version, then the unchanged one
   });
   await expect(snackbar).toHaveClass(/MuiAlert-colorInfo/);
 
-  // A list loaded after the second upload still holds version 1 only
-  await refreshList(page);
+  // A list loaded after the second upload still holds version 1 only. The list itself is
+  // checked: until it is rendered, the table still shows the rows of the list before
+  await expect(async () => {
+    const listed = await refreshList(page);
+    const versions = listed.items
+      .filter((definition) => definition.dmnResourceDefinitionId === definitionsId)
+      .map((definition) => definition.version);
+    expect(versions).toEqual([1]);
+  }).toPass({ timeout: 30_000 });
   await expect(rows).toHaveCount(1);
   await expect(rows.getByTestId('cell-version')).toHaveText('v1');
 });
