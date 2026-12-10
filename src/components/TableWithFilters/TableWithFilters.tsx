@@ -286,6 +286,16 @@ export const TableWithFilters = <T extends object>({
       : null
   );
 
+  // A refetch may find fewer rows than the page shown starts at, for instance
+  // once the only row of the last page was deleted: show the last page which
+  // has rows, which fetches it.
+  const fetchedTotalCount = simpleFetch?.loading === false ? simpleFetch.totalCount : undefined;
+  useEffect(() => {
+    if (fetchedTotalCount === undefined) return;
+    const lastPage = Math.max(0, Math.ceil(fetchedTotalCount / effectivePageSize) - 1);
+    if (effectivePage > lastPage) effectiveOnPageChange(lastPage);
+  }, [fetchedTotalCount, effectivePage, effectivePageSize, effectiveOnPageChange]);
+
   // Resolve data/loading/totalCount — prefer server-fetched values when fetchData is provided
   const simpleData =
     tableConfig.mode === 'simple'

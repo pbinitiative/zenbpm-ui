@@ -18,6 +18,22 @@ if (typeof window !== 'undefined') {
     processDefinitions;
 }
 
+function notFound(processDefinitionKey: string) {
+  return HttpResponse.json(
+    {
+      code: 'NOT_FOUND',
+      message: `Process definition with key ${processDefinitionKey} not found`,
+    },
+    { status: 404 }
+  );
+}
+
+// Every version of the process the definition belongs to; archive and delete act on all of them.
+function versionsOfProcessOf(processDefinitionKey: string) {
+  const definition = findProcessDefinitionByKey(processDefinitionKey);
+  return definition ? processDefinitions.filter((d) => d.bpmnProcessId === definition.bpmnProcessId) : [];
+}
+
 // Helper to compute statistics for a process definition from actual mock data
 function computeStatisticsForDefinition(processDefinitionKey: string) {
   // Get all instances for this process definition
@@ -169,7 +185,7 @@ export const processDefinitionHandlers = [
       const paginatedItems = filteredDefinitions.slice(startIndex, endIndex);
 
       // Map to API response format (without bpmnData for list view)
-      const items = paginatedItems.map(({ key, version, bpmnProcessId, bpmnProcessName, bpmnResourceName, versionTag, createdAt }) => ({
+      const items = paginatedItems.map(({ key, version, bpmnProcessId, bpmnProcessName, bpmnResourceName, versionTag, createdAt, archivedAt }) => ({
         key,
         version,
         bpmnProcessId,
@@ -177,6 +193,7 @@ export const processDefinitionHandlers = [
         bpmnResourceName,
         versionTag,
         createdAt,
+        archivedAt,
       }));
 
       return HttpResponse.json({
@@ -199,6 +216,7 @@ export const processDefinitionHandlers = [
       const size = parseInt(url.searchParams.get('size') || '10', 10);
       const onlyLatest = url.searchParams.get('onlyLatest') === 'true';
       const bpmnProcessId = url.searchParams.get('bpmnProcessId');
+      const search = url.searchParams.get('search')?.toLowerCase();
 
       // Start with all definitions
       let definitionsToProcess = [...processDefinitions];
@@ -207,6 +225,16 @@ export const processDefinitionHandlers = [
       if (bpmnProcessId) {
         definitionsToProcess = definitionsToProcess.filter(
           (d) => d.bpmnProcessId === bpmnProcessId
+        );
+      }
+
+      // Filter by search term, as the list of definitions does
+      if (search) {
+        definitionsToProcess = definitionsToProcess.filter(
+          (d) =>
+            d.bpmnProcessName?.toLowerCase().includes(search) ||
+            d.bpmnProcessId.toLowerCase().includes(search) ||
+            d.bpmnResourceName?.toLowerCase().includes(search)
         );
       }
 
@@ -277,6 +305,7 @@ export const processDefinitionHandlers = [
         bpmnProcessName: definition.bpmnProcessName,
         bpmnResourceName: definition.bpmnResourceName,
         versionTag: definition.versionTag,
+        archivedAt: definition.archivedAt,
         bpmnData: definition.bpmnData,
       });
     })
@@ -305,6 +334,57 @@ export const processDefinitionHandlers = [
       return HttpResponse.json({
         partitions: [{ partition: 1, items: elementStatistics }],
       });
+    })
+  ),
+
+  // POST /process-definitions/:processDefinitionKey/archive - Archive every version of the process
+  http.post(
+    `${BASE_URL}/process-definitions/:processDefinitionKey/archive`,
+    withValidation(({ params }) => {
+      const processDefinitionKey = params.processDefinitionKey as string;
+      const versions = versionsOfProcessOf(processDefinitionKey);
+      if (versions.length === 0) return notFound(processDefinitionKey);
+
+      // Archiving again keeps the moment of the first archival
+      const archivedAt = new Date().toISOString();
+      const versionKeys = new Set(versions.map((d) => d.key));
+      versions.forEach((d) => {
+        d.archivedAt ??= archivedAt;
+      });
+      processInstances.forEach((pi) => {
+        if (versionKeys.has(pi.processDefinitionKey) && pi.state === 'active') pi.state = 'terminated';
+      });
+
+      return new HttpResponse(null, { status: 204 });
+    })
+  ),
+
+  // DELETE /process-definitions/:processDefinitionKey - Delete every version of the process
+  http.delete(
+    `${BASE_URL}/process-definitions/:processDefinitionKey`,
+    withValidation(({ params }) => {
+      const processDefinitionKey = params.processDefinitionKey as string;
+      const versions = versionsOfProcessOf(processDefinitionKey);
+      if (versions.length === 0) return notFound(processDefinitionKey);
+
+      // Only a process none of whose versions has an instance left, whatever its state, is deleted
+      const withInstance = versions.find((d) => processInstances.some((pi) => pi.processDefinitionKey === d.key));
+      if (withInstance) {
+        return HttpResponse.json(
+          {
+            code: 'CONFLICT',
+            message: `process definition ${withInstance.key} (${withInstance.bpmnProcessId}) has process instances`,
+          },
+          { status: 409 }
+        );
+      }
+
+      // Removed in place: the tests hold the same array
+      for (let i = processDefinitions.length - 1; i >= 0; i -= 1) {
+        if (versions.includes(processDefinitions[i])) processDefinitions.splice(i, 1);
+      }
+
+      return new HttpResponse(null, { status: 204 });
     })
   ),
 

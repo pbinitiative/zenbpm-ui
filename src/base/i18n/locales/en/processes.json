@@ -44,6 +44,10 @@
     "terminated": "Terminated",
     "failed": "Failed"
   },
+  "archived": {
+    "chip": "Archived",
+    "tooltip": "Archived {{time}}. No new instance starts from this process."
+  },
   "statistics": {
     "active": "Active",
     "completed": "Completed",
@@ -59,7 +63,9 @@
     "editDefinition": "Open In Editor",
     "viewDiagram": "View Diagram",
     "viewInstance": "View Instance",
-    "cancelInstance": "Cancel Instance"
+    "cancelInstance": "Cancel Instance",
+    "archive": "Archive",
+    "rowActions": "Row actions"
   },
   "filters": {
     "onlyLatest": "Show only latest versions",
@@ -79,6 +85,14 @@
       "viewDefinition": "View Definition",
       "start": "Start",
       "starting": "Starting..."
+    },
+    "archiveProcess": {
+      "title": "Archive process",
+      "message": "Archive the process {{processId}} with every version of it? No new instance starts from it any more, and its running instances are cancelled. The versions stay listed with their instances and history. Archiving cannot be undone."
+    },
+    "deleteProcess": {
+      "title": "Delete process",
+      "message": "Delete the process {{processId}} with every version of it? It is deleted only once none of its versions has an instance left, completed and terminated ones included. Deleting cannot be undone."
     }
   },
   "errors": {
@@ -93,6 +107,12 @@
     "startError": "Failed to start process instance",
     "instanceCreated": "Instance created successfully",
     "uploadSuccess": "BPMN definition deployed successfully",
-    "uploadFailed": "Failed to deploy BPMN definition"
+    "uploadFailed": "Failed to deploy BPMN definition",
+    "archiving": "Archiving process {{processId}}…",
+    "processArchived": "Process {{processId}} archived",
+    "archiveFailed": "Failed to archive process {{processId}}: {{reason}}",
+    "deleting": "Deleting process {{processId}}…",
+    "processDeleted": "Process {{processId}} deleted",
+    "deleteFailed": "Process {{processId}} was not deleted: {{reason}}"
   }
 }

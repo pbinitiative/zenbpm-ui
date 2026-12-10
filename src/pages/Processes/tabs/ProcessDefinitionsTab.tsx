@@ -2,7 +2,19 @@ import { useState, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ns } from '@base/i18n';
-import { Box } from '@mui/material';
+import {
+  Box,
+  Chip,
+  IconButton,
+  ListItemIcon,
+  ListItemText,
+  Menu,
+  MenuItem,
+  Tooltip,
+} from '@mui/material';
+import MoreVertIcon from '@mui/icons-material/MoreVert';
+import ArchiveIcon from '@mui/icons-material/Archive';
+import DeleteIcon from '@mui/icons-material/Delete';
 import { useNotification } from '@base/contexts';
 import { VersionPill } from '@components/VersionPill';
 import { NumericBadge } from '@components/NumericBadge';
@@ -15,6 +27,7 @@ import {
   type SimpleFetchResult,
 } from '@components/TableWithFilters';
 import type { Column } from '@components/DataTable';
+import { formatDate } from '@components/DiagramDetailLayout/utils';
 import {
   getProcessDefinitions,
   getProcessDefinitionStatistics,
@@ -22,6 +35,7 @@ import {
   type InstanceCounts,
   type GetProcessDefinitionsParams, type GetProcessDefinitionStatisticsParams,
 } from '@base/openapi';
+import { useProcessDefinitionActions } from '../hooks/useProcessDefinitionActions';
 
 // Combined type for display: definition data + statistics
 interface ProcessDefinitionWithStats extends ProcessDefinitionSimple {
@@ -38,6 +52,8 @@ export const ProcessDefinitionsTab = ({ refreshKey = 0 }: ProcessDefinitionsTabP
   const { showError } = useNotification();
 
   const [internalRefreshKey, setInternalRefreshKey] = useState(0);
+  const [menuAnchorEl, setMenuAnchorEl] = useState<null | HTMLElement>(null);
+  const [menuDefinition, setMenuDefinition] = useState<ProcessDefinitionWithStats | null>(null);
 
   const [filterValues, setFilterValues] = useState<FilterValues>({
     onlyLatest: 'true',
@@ -141,6 +157,30 @@ export const ProcessDefinitionsTab = ({ refreshKey = 0 }: ProcessDefinitionsTabP
     setInternalRefreshKey((k) => k + 1);
   }, []);
 
+  const { archiveProcess, deleteProcess } = useProcessDefinitionActions(handleRefresh);
+
+  const handleMenuOpen = useCallback((event: React.MouseEvent<HTMLElement>, row: ProcessDefinitionWithStats) => {
+    // The row itself opens the definition detail
+    event.stopPropagation();
+    setMenuAnchorEl(event.currentTarget);
+    setMenuDefinition(row);
+  }, []);
+
+  const handleMenuClose = useCallback(() => {
+    setMenuAnchorEl(null);
+    setMenuDefinition(null);
+  }, []);
+
+  const handleArchive = useCallback(() => {
+    if (menuDefinition) void archiveProcess(menuDefinition);
+    handleMenuClose();
+  }, [menuDefinition, archiveProcess, handleMenuClose]);
+
+  const handleDelete = useCallback(() => {
+    if (menuDefinition) void deleteProcess(menuDefinition);
+    handleMenuClose();
+  }, [menuDefinition, deleteProcess, handleMenuClose]);
+
   // Column definitions
   const columns: Column<ProcessDefinitionWithStats>[] = useMemo(
     () => [
@@ -153,7 +193,22 @@ export const ProcessDefinitionsTab = ({ refreshKey = 0 }: ProcessDefinitionsTabP
         id: 'bpmnProcessName',
         label: t('processes:fields.name'),
         sortable: true,
-        render: (row) => row.bpmnProcessName || row.bpmnProcessId,
+        render: (row) => (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            {row.bpmnProcessName || row.bpmnProcessId}
+            {row.archivedAt && (
+              <Tooltip title={t('processes:archived.tooltip', { time: formatDate(row.archivedAt) })}>
+                <Chip
+                  label={t('processes:archived.chip')}
+                  size="small"
+                  variant="outlined"
+                  data-testid="process-archived-chip"
+                  sx={{ fontSize: 'caption.fontSize', height: 20 }}
+                />
+              </Tooltip>
+            )}
+          </Box>
+        ),
       },
       {
         id: 'bpmnProcessId',
@@ -189,8 +244,24 @@ export const ProcessDefinitionsTab = ({ refreshKey = 0 }: ProcessDefinitionsTabP
         align: 'center' as const,
         render: (row) => <NumericBadge value={row.instanceCounts.withIncident} color="error" />,
       },
+      {
+        id: 'actions',
+        label: '',
+        width: 56,
+        align: 'center' as const,
+        render: (row) => (
+          <IconButton
+            size="small"
+            aria-label={t('processes:actions.rowActions')}
+            data-testid="process-definition-row-actions"
+            onClick={(e) => handleMenuOpen(e, row)}
+          >
+            <MoreVertIcon fontSize="small" />
+          </IconButton>
+        ),
+      },
     ],
-    [t]
+    [t, handleMenuOpen]
   );
 
   // Filter configuration with zones
@@ -247,6 +318,17 @@ export const ProcessDefinitionsTab = ({ refreshKey = 0 }: ProcessDefinitionsTabP
         syncSortingWithUrl
         data-testid="process-definitions-table"
       />
+
+      <Menu anchorEl={menuAnchorEl} open={Boolean(menuAnchorEl)} onClose={handleMenuClose}>
+        <MenuItem onClick={handleArchive} data-testid="process-definition-archive">
+          <ListItemIcon><ArchiveIcon fontSize="small" /></ListItemIcon>
+          <ListItemText>{t('processes:actions.archive')}</ListItemText>
+        </MenuItem>
+        <MenuItem onClick={handleDelete} data-testid="process-definition-delete">
+          <ListItemIcon><DeleteIcon fontSize="small" /></ListItemIcon>
+          <ListItemText>{t('common:actions.delete')}</ListItemText>
+        </MenuItem>
+      </Menu>
     </Box>
   );
 };

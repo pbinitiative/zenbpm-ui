@@ -20,6 +20,8 @@ export interface MockProcessDefinition {
   versionTag?: string;
   bpmnData: string;
   createdAt: string;
+  /** When the process was archived; every version of it carries it. */
+  archivedAt?: string;
 }
 
 export interface MockElementInstance {
