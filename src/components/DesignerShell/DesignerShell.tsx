@@ -56,6 +56,7 @@ export interface DesignerShellProps {
   /** When true, warn before leaving page due to unsaved changes */
   hasUnsavedChanges?: boolean;
   setHasUnsavedChanges: (hasUnsavedChanges: boolean) => void;
+  /** The saved XML: content which differs from it is unsaved */
   initialXml: string | undefined;
   xmlContent: string;
 }

@@ -400,33 +400,50 @@ const parseXml = (xml: string): Document | undefined => {
   return document.getElementsByTagName('parsererror').length > 0 ? undefined : document;
 };
 
-/**
- * A canonical form of the XML, close to the engine's normalization
- * (`pkg/xmlutil` in zenbpm): attribute order, quote style and whitespace
- * between elements do not count; text, comments and prefixes do.
- */
-const canonicalXml = (node: Node): string => {
-  if (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE) {
-    return JSON.stringify(node.nodeValue ?? '');
-  }
-  if (node.nodeType === Node.COMMENT_NODE) return `<!--${node.nodeValue ?? ''}-->`;
-  if (node.nodeType === Node.PROCESSING_INSTRUCTION_NODE) return `<?${(node as ProcessingInstruction).target}?>`;
-  if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_NODE) return '';
+/** The namespaces in whose elements the engine ignores whitespace between child elements */
+const STRUCTURAL_NAMESPACES = new Set([
+  'https://www.omg.org/spec/DMN/20191111/MODEL/',
+  'https://www.omg.org/spec/DMN/20191111/DMNDI/',
+  'http://www.omg.org/spec/DMN/20180521/DC/',
+  'http://www.omg.org/spec/DMN/20180521/DI/',
+  'http://zenbpm.pbinitiative.org/1.0',
+  'http://camunda.org/schema/zeebe/1.0',
+]);
 
-  const children = Array.from(node.childNodes);
-  const hasElementChildren = children.some((child) => child.nodeType === Node.ELEMENT_NODE);
-  const content = children
-    .filter((child) => !(hasElementChildren && child.nodeType === Node.TEXT_NODE && !child.nodeValue?.trim()))
-    .map(canonicalXml)
-    .join('');
-  if (node.nodeType === Node.DOCUMENT_NODE) return content;
+/** Whether the text only lays out the child elements of a structural element */
+const isLayout = (text: Text): boolean =>
+  STRUCTURAL_NAMESPACES.has(text.parentElement?.namespaceURI ?? '') &&
+  (text.previousElementSibling !== null || text.nextSibling?.nodeType === Node.ELEMENT_NODE) &&
+  /^[ \t\r\n]*$/.test(text.data);
 
-  const element = node as Element;
-  const attributes = Array.from(element.attributes)
+const canonicalNode = (node: Node): string => {
+  if (node instanceof Text) return isLayout(node) ? '' : JSON.stringify(node.data);
+  if (node instanceof Comment) return `<!--${node.data}-->`;
+  if (node instanceof ProcessingInstruction) return `<?${node.target} ${node.data}?>`;
+  if (node instanceof DocumentType) return new XMLSerializer().serializeToString(node);
+
+  const content = Array.from(node.childNodes).map(canonicalNode).join('');
+  if (!(node instanceof Element)) return content;
+
+  const attributes = Array.from(node.attributes)
     .map((attribute) => `${attribute.name}=${JSON.stringify(attribute.value)}`)
     .sort()
     .join(' ');
-  return `<${element.tagName} ${attributes}>${content}</${element.tagName}>`;
+  return `<${node.tagName} ${attributes}>${content}</${node.tagName}>`;
+};
+
+/**
+ * A canonical form of the XML, closely after the engine's comparison
+ * (`pkg/xmlutil` in zenbpm): attribute order, quote style and whitespace between
+ * the elements of a DMN model do not count; text, prefixes, comments, processing
+ * instructions, the doctype and the XML declaration do. It is not exact for
+ * everything the DOM hides or changes, such as `xml:space`, text split by CDATA,
+ * the inside of a doctype, or line ends in comments and attribute values.
+ */
+const canonicalXml = (xml: string, document: Document): string => {
+  // The parsed document does not hold the declaration
+  const declaration = /^<\?xml\s+([^]*?)\?>/.exec(xml)?.[1] ?? '';
+  return `<?xml ${declaration}?>${canonicalNode(document)}`;
 };
 
 /**
@@ -445,9 +462,11 @@ const deployDmnResource = (xml: string) => {
     (found, dd) => (!found || dd.version > found.version ? dd : found),
     undefined
   );
-  const latestDocument = latest?.dmnData !== undefined ? parseXml(latest.dmnData) : undefined;
-  if (latest && latestDocument && canonicalXml(latestDocument) === canonicalXml(document)) {
-    return { definition: latest, created: false };
+  if (latest?.dmnData) {
+    const latestDocument = parseXml(latest.dmnData);
+    if (latestDocument && canonicalXml(latest.dmnData, latestDocument) === canonicalXml(xml, document)) {
+      return { definition: latest, created: false };
+    }
   }
 
   const nextKey = decisionDefinitions.reduce((max, dd) => (BigInt(dd.key) > max ? BigInt(dd.key) : max), 0n) + 1n;

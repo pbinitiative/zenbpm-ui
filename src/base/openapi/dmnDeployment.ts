@@ -30,16 +30,28 @@ const isNotFound = (error: unknown) => axios.isAxiosError(error) && error.respon
  * little later, so a 404 is retried until the time is up; any other failure
  * ends the read-back at once.
  */
-const readBack = async (key: string): Promise<DmnResourceDefinitionDetail | undefined> => {
-  const deadline = Date.now() + READ_BACK_TIMEOUT_MS;
-  for (;;) {
+const readBack = async (key: string, signal: AbortSignal): Promise<DmnResourceDefinitionDetail | undefined> => {
+  while (!signal.aborted) {
     try {
-      return await getDmnResourceDefinition(key, undefined, AbortSignal.timeout(Math.max(deadline - Date.now(), 1)));
+      return await getDmnResourceDefinition(key, undefined, signal);
     } catch (error) {
-      if (!isNotFound(error) || deadline - Date.now() <= READ_BACK_RETRY_MS) return undefined;
+      if (!isNotFound(error)) return undefined;
     }
     await new Promise((resolve) => setTimeout(resolve, READ_BACK_RETRY_MS));
   }
+  return undefined;
+};
+
+/**
+ * The read-back, given up once its time is up. The signal alone ends only a
+ * request in flight, not the token renewal a 401 makes it wait for.
+ */
+const readBackInTime = (key: string): Promise<DmnResourceDefinitionDetail | undefined> => {
+  const signal = AbortSignal.timeout(READ_BACK_TIMEOUT_MS);
+  const timeUp = new Promise<undefined>((resolve) => {
+    signal.addEventListener('abort', () => resolve(undefined), { once: true });
+  });
+  return Promise.race([readBack(key, signal), timeUp]);
 };
 
 /**
@@ -50,5 +62,5 @@ export const deployDmnResourceDefinition = async (body: Blob): Promise<DmnDeploy
   const { data, status } = await createDmnResourceDefinition(body);
   const key = data.dmnResourceDefinitionKey;
   const outcome: DeploymentOutcome = status === 200 ? 'unchanged' : 'created';
-  return { key, outcome, definition: await readBack(key) };
+  return { key, outcome, definition: await readBackInTime(key) };
 };

@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ns } from '@base/i18n';
 import { getDmnResourceDefinition, deployDmnResourceDefinition } from '@base/openapi';
@@ -21,7 +22,10 @@ interface UseDecisionDesignerResult {
   editorRef: React.RefObject<DmnEditorRef | null>;
   loadingDefinition: boolean;
   deploying: boolean;
+  /** What the diagram editor opens with; a change replaces its content */
   initialXml: string | undefined;
+  /** The XML as it was loaded, restored or last deployed: content which differs from it is unsaved */
+  savedXml: string | undefined;
   editorMode: EditorMode;
   xmlContent: string;
   snackbar: SnackbarState;
@@ -50,9 +54,17 @@ export function useDecisionDesigner({
   const [deploying, setDeploying] = useState(false);
   const [loadingDefinition, setLoadingDefinition] = useState(false);
   const [initialXml, setInitialXml] = useState<string | undefined>(undefined);
+  const [savedXml, setSavedXml] = useState<string | undefined>(undefined);
   const [editorMode, setEditorMode] = useState<EditorMode>('diagram');
   const [xmlContent, setXmlContent] = useState<string>('');
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+
+  // The content as it is now, for a deployment which ends after it changed
+  const xmlContentRef = useRef(xmlContent);
+  useEffect(() => {
+    xmlContentRef.current = xmlContent;
+  }, [xmlContent]);
+
   const [snackbar, setSnackbar] = useState<SnackbarState>({
     open: false,
     message: '',
@@ -77,7 +89,9 @@ export function useDecisionDesigner({
           title: t('designer:messages.unsavedChangesTitle'),
           message: t('designer:messages.restoreUnsavedPrompt'),
         }).then((ok) => {
-          if (ok) setInitialXml(unsavedXml)
+          if (!ok) return;
+          setInitialXml(unsavedXml);
+          setSavedXml(unsavedXml);
         })
       }
       return;
@@ -95,6 +109,7 @@ export function useDecisionDesigner({
         }
 
         setInitialXml(xml);
+        setSavedXml(xml);
         setXmlContent(xml);
       } catch {
         setSnackbar({
@@ -130,7 +145,22 @@ export function useDecisionDesigner({
           }
         }
       } else if (newMode === 'diagram' && editorMode === 'xml') {
-        setInitialXml(xmlContent);
+        // Shown first, since the import fits the diagram to its visible size
+        flushSync(() => setEditorMode(newMode));
+        try {
+          if (xmlContent) await editorRef.current?.importXml(xmlContent);
+          else await editorRef.current?.createNew();
+        } catch {
+          // The diagram editor still holds its previous content, so staying in
+          // it would lose the XML or deploy something else
+          setEditorMode('xml');
+          setSnackbar({
+            open: true,
+            message: t('designer:messages.xmlImportFailed'),
+            severity: 'error',
+          });
+        }
+        return;
       }
 
       setEditorMode(newMode);
@@ -138,18 +168,51 @@ export function useDecisionDesigner({
     [editorMode, xmlContent, t]
   );
 
+  // Takes over the XML deployed from `editor` as the saved state. The editors
+  // stay editable while deploying, so the content may be newer than that: it is
+  // left in place, and stays an unsaved change. `editorMode` and `xmlContent`
+  // are those the deployment started with; the mode cannot change meanwhile.
+  const markDeployed = useCallback(
+    async (deployedXml: string, editor: DmnEditorRef | null) => {
+      const draftKey = `${designerPrefix}-unsaved-changes`;
+
+      if (editorRef.current !== editor) {
+        // The designer was left or shows another definition by now, so that all
+        // there is to do is to drop the draft, unless it is a newer one
+        const draft = localStorage.getItem(draftKey);
+        if (draft === xmlContent || draft === deployedXml) localStorage.removeItem(draftKey);
+        return;
+      }
+
+      let currentXml: string | undefined = xmlContentRef.current;
+      if (editorMode === 'diagram') {
+        // Asks the editor: onChange does not report edits in every DMN view
+        currentXml = await editor?.getXml().catch(() => undefined);
+        if (currentXml) setXmlContent(currentXml);
+      }
+
+      setSavedXml(deployedXml);
+      if (currentXml?.trim() === deployedXml.trim()) {
+        setHasUnsavedChanges(false);
+        localStorage.removeItem(draftKey);
+      }
+    },
+    [designerPrefix, editorMode, xmlContent]
+  );
+
   // Handle deploy
   const handleDeploy = useCallback(async () => {
     setDeploying(true);
     addConsoleMessage('info', 'Starting deployment...');
+    const editor = editorRef.current;
 
     try {
       let xml: string;
 
       if (editorMode === 'xml') {
         xml = xmlContent;
-      } else if (editorRef.current) {
-        xml = await editorRef.current.getXml();
+      } else if (editor) {
+        xml = await editor.getXml();
       } else {
         throw new Error('Editor not ready');
       }
@@ -177,7 +240,7 @@ export function useDecisionDesigner({
         .join('\n');
 
       const link = {
-        text: `${t('common:actions.open')} v${version ?? '?'}`,
+        text: version !== undefined ? `${t('common:actions.open')} v${version}` : t('common:actions.open'),
         url: `/decision-definitions/${key}`,
       };
       addConsoleMessage(severity, message, {
@@ -192,10 +255,7 @@ export function useDecisionDesigner({
         severity,
       });
 
-      setInitialXml(xml);
-      setHasUnsavedChanges(false)
-      localStorage.removeItem(`${designerPrefix}-unsaved-changes`)
-
+      await markDeployed(xml, editor);
     } catch (err) {
       // Extract detailed error information
       let errorMessage = t('designer:messages.deployFailed');
@@ -242,7 +302,7 @@ export function useDecisionDesigner({
     } finally {
       setDeploying(false);
     }
-  }, [t, editorMode, xmlContent, addConsoleMessage, designerPrefix, deploymentMessage]);
+  }, [t, editorMode, xmlContent, addConsoleMessage, deploymentMessage, markDeployed]);
 
   // Handle file upload
   const handleFileUpload = useCallback(
@@ -320,6 +380,7 @@ export function useDecisionDesigner({
     loadingDefinition,
     deploying,
     initialXml,
+    savedXml,
     editorMode,
     xmlContent,
     snackbar,
