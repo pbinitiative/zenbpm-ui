@@ -26,12 +26,21 @@ const jsonBigInt = JSONBigInt({ storeAsString: true });
 export const test = base.extend<{ startedInstances: string[] }>({
   // Every instance a test starts is cancelled after it while still active, so
   // that a test which fails half-way leaves nothing running in the shared
-  // environment. A refused cancel fails the test.
+  // environment. One which cannot be read or cancelled does not keep the
+  // others from being cancelled; afterwards it fails the test.
   startedInstances: async ({ request }, use) => {
     const keys: string[] = [];
     await use(keys);
+    const failures: string[] = [];
     for (const key of keys) {
-      await cancelIfActive(request, key);
+      try {
+        await cancelIfActive(request, key);
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+    if (failures.length > 0) {
+      throw new Error(`Cleaning up the started process instances failed:\n\n${failures.join('\n\n')}`);
     }
   },
 });
@@ -101,6 +110,23 @@ export function postInstance(api: APIRequestContext, start: InstanceStart): Prom
     data: body,
     headers: { 'content-type': 'application/json' },
   });
+}
+
+/**
+ * Expects the start to be refused with 409. A start the engine accepts after
+ * all is added to startedInstances first, so that the instance is cancelled.
+ */
+export async function expectStartRefused(
+  api: APIRequestContext,
+  start: InstanceStart,
+  startedInstances: string[],
+  action: string,
+): Promise<void> {
+  const response = await postInstance(api, start);
+  if (response.status() === 201) {
+    startedInstances.push(String((jsonBigInt.parse(await response.text()) as ProcessInstance).key));
+  }
+  await expectConflict(response, action);
 }
 
 export async function startInstance(api: APIRequestContext, start: InstanceStart): Promise<string> {

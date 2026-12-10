@@ -6,11 +6,11 @@ import {
   deploy,
   expectConflict,
   expectNotFound,
+  expectStartRefused,
   expectStatus,
   instance,
   instanceState,
   postDeployment,
-  postInstance,
   startInstance,
   uniqueProcessId,
   versionsOf,
@@ -46,7 +46,7 @@ test('archiving a process stops every version and cancels their instances', asyn
   expect(versions.every((version) => version.archivedAt)).toBe(true);
 
   for (const start of [{ processDefinitionKey: firstKey }, { processDefinitionKey: secondKey }, { bpmnProcessId: processId }]) {
-    await expectConflict(await postInstance(request, start), `Starting an instance of the archived process by ${JSON.stringify(start)}`);
+    await expectStartRefused(request, start, startedInstances, `Starting an instance of the archived process by ${JSON.stringify(start)}`);
   }
   await expectConflict(await deleteProcess(request, firstKey), 'Deleting an archived process which keeps its terminated instances');
 
