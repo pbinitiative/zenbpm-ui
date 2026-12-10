@@ -1,6 +1,7 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import {
   deploy,
+  eventually,
   instanceState,
   startInstance,
   test,
@@ -24,7 +25,7 @@ test('archiving a process from its row stops every version and cancels their ins
   const instanceKey = await startInstance(request, { processDefinitionKey: firstKey });
   startedInstances.push(instanceKey);
 
-  await openDefinitionsOf(page, processId);
+  await openDefinitionsOf(page, request, processId, 2);
   const row = definitionRow(page, processId);
   await expect(row.getByTestId('process-archived-chip')).toHaveCount(0);
 
@@ -35,10 +36,11 @@ test('archiving a process from its row stops every version and cancels their ins
 
   await expect(page.getByRole('alert').filter({ hasText: `Process ${processId} archived` })).toBeVisible();
   await expect(row.getByTestId('process-archived-chip')).toBeVisible();
-  expect(await instanceState(request, instanceKey), 'the running instance of the first version is cancelled').toBe('terminated');
-  const versions = await versionsOf(request, processId);
-  expect(versions, 'archived versions are still listed').toHaveLength(2);
-  expect(versions.every((version) => version.archivedAt), 'every version is archived').toBe(true);
+  await eventually(() => instanceState(request, instanceKey), 'the running instance of the first version is cancelled').toBe('terminated');
+  await eventually(
+    async () => (await versionsOf(request, processId)).map((version) => Boolean(version.archivedAt)),
+    'archived versions are still listed, every one archived',
+  ).toEqual([true, true]);
 });
 
 test('deleting a process from its row deletes every version', async ({ page, request }) => {
@@ -46,14 +48,14 @@ test('deleting a process from its row deletes every version', async ({ page, req
   await deploy(request, waitingProcess(processId, 'version 1'));
   await deploy(request, waitingProcess(processId, 'version 2'));
 
-  await openDefinitionsOf(page, processId);
+  await openDefinitionsOf(page, request, processId, 2);
   const dialog = await chooseRowAction(page, definitionRow(page, processId), 'Delete');
   await expect(dialog).toContainText(`Delete the process ${processId} with every version of it?`);
   await dialog.getByRole('button', { name: 'Delete' }).click();
 
   await expect(page.getByRole('alert').filter({ hasText: `Process ${processId} deleted` })).toBeVisible();
   await expect(definitionRow(page, processId)).toHaveCount(0);
-  expect(await versionsOf(request, processId), 'no version of the deleted process is listed').toEqual([]);
+  await eventually(() => versionsOf(request, processId), 'no version of the deleted process is listed').toEqual([]);
 });
 
 test('deleting a process with an instance from its row shows why it is not deleted', async ({
@@ -65,18 +67,22 @@ test('deleting a process with an instance from its row shows why it is not delet
   const key = await deploy(request, waitingProcess(processId, 'version 1'));
   startedInstances.push(await startInstance(request, { processDefinitionKey: key }));
 
-  await openDefinitionsOf(page, processId);
+  await openDefinitionsOf(page, request, processId, 1);
   const dialog = await chooseRowAction(page, definitionRow(page, processId), 'Delete');
   await dialog.getByRole('button', { name: 'Delete' }).click();
 
   const refusal = page.getByRole('alert').filter({ hasText: `Process ${processId} was not deleted:` });
   await expect(refusal).toContainText('has process instances');
   await expect(definitionRow(page, processId)).toHaveCount(1);
-  expect(await versionsOf(request, processId), 'a process with an instance keeps its versions').toHaveLength(1);
+  await eventually(() => versionsOf(request, processId), 'a process with an instance keeps its versions').toHaveLength(1);
 });
 
-/** Opens the latest versions of the process definitions, filtered down to those of the process. */
-async function openDefinitionsOf(page: Page, processId: string): Promise<void> {
+/**
+ * Opens the latest versions of the process definitions, filtered down to those
+ * of the process, once the API lists the versions deployed.
+ */
+async function openDefinitionsOf(page: Page, request: APIRequestContext, processId: string, versions: number): Promise<void> {
+  await eventually(() => versionsOf(request, processId), `the ${versions} deployed versions are listed`).toHaveLength(versions);
   await page.goto('/processes/definitions');
   const table = page.getByTestId('process-definitions-table');
   await expect(table).toBeVisible();

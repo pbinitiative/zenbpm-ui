@@ -1,10 +1,13 @@
 import { expect } from '@playwright/test';
 import {
+  archivedAt,
   archiveProcess,
   definition,
   deleteProcess,
   deploy,
+  eventually,
   expectConflict,
+  expectDefinitionDeleted,
   expectNotFound,
   expectStartRefused,
   expectStatus,
@@ -30,20 +33,20 @@ test('archiving a process stops every version and cancels their instances', asyn
   startedInstances.push(await startInstance(request, { processDefinitionKey: firstKey }));
 
   await expectConflict(await deleteProcess(request, secondKey), 'Deleting a process with an instance of another version');
-  expect(await versionsOf(request, processId), 'no version of a process which has instances is deleted').toHaveLength(2);
+  await eventually(() => versionsOf(request, processId), 'no version of a process which has instances is deleted').toHaveLength(2);
   startedInstances.push(await startInstance(request, { processDefinitionKey: secondKey }));
 
   await expectStatus(await archiveProcess(request, firstKey), 204, 'Archiving by the key of the first version');
 
   for (const instanceKey of startedInstances) {
-    expect(await instanceState(request, instanceKey), 'the running instance of every version is cancelled').toBe('terminated');
+    await eventually(() => instanceState(request, instanceKey), 'the running instance of every version is cancelled').toBe('terminated');
   }
-  const archivedAt = (await definition(request, secondKey)).archivedAt;
-  expect(archivedAt, 'every version carries the moment it was archived').toBeTruthy();
-  expect((await definition(request, firstKey)).archivedAt).toBeTruthy();
-  const versions = await versionsOf(request, processId);
-  expect(versions.map((version) => version.key), 'archived versions are still listed').toEqual([firstKey, secondKey]);
-  expect(versions.every((version) => version.archivedAt)).toBe(true);
+  const firstArchivedAt = await archivedAt(request, secondKey);
+  await archivedAt(request, firstKey);
+  await eventually(
+    async () => (await versionsOf(request, processId)).map((version) => ({ key: version.key, archived: Boolean(version.archivedAt) })),
+    'archived versions are still listed',
+  ).toEqual([{ key: firstKey, archived: true }, { key: secondKey, archived: true }]);
 
   for (const start of [{ processDefinitionKey: firstKey }, { processDefinitionKey: secondKey }, { bpmnProcessId: processId }]) {
     await expectStartRefused(request, start, startedInstances, `Starting an instance of the archived process by ${JSON.stringify(start)}`);
@@ -51,7 +54,7 @@ test('archiving a process stops every version and cancels their instances', asyn
   await expectConflict(await deleteProcess(request, firstKey), 'Deleting an archived process which keeps its terminated instances');
 
   await expectStatus(await archiveProcess(request, secondKey), 204, 'Archiving the process again');
-  expect((await definition(request, secondKey)).archivedAt, 'archiving again keeps the moment of the first archival').toBe(archivedAt);
+  expect(await archivedAt(request, secondKey), 'archiving again keeps the moment of the first archival').toBe(firstArchivedAt);
 
   await expectConflict(await postDeployment(request, waitingProcess(processId, 'version 2')), 'Deploying the content of an archived version again');
 
@@ -72,9 +75,9 @@ test('a process without instances is deleted with every version', async ({ reque
   await expectStatus(await deleteProcess(request, keys[1]), 204, 'Deleting by the key of the latest version');
 
   for (const key of keys) {
-    await expectNotFound(await request.get(`/v1/process-definitions/${key}`), `Reading the deleted version ${key}`);
+    await expectDefinitionDeleted(request, key, `Reading the deleted version ${key}`);
   }
-  expect(await versionsOf(request, processId), 'no version of the deleted process is listed').toEqual([]);
+  await eventually(() => versionsOf(request, processId), 'no version of the deleted process is listed').toEqual([]);
   await expectNotFound(await deleteProcess(request, keys[0]), 'Deleting the deleted process again');
 });
 
@@ -85,17 +88,16 @@ test('a deleted process deployed again gets new versions', async ({ request }) =
 
   const sameContentKey = await deploy(request, waitingProcess(processId, 'version 1', '1.0'));
   expect(sameContentKey, 'the content of the deleted version is a new version').not.toBe(deletedKey);
-  await expectNotFound(await request.get(`/v1/process-definitions/${deletedKey}`), 'Reading the deleted version');
-  expect(
-    (await versionsOf(request, processId)).map((version) => version.version),
+  await expectDefinitionDeleted(request, deletedKey, 'Reading the deleted version');
+  await eventually(
+    async () => (await versionsOf(request, processId)).map((version) => version.version),
     'the version numbers continue after the deleted one',
   ).toEqual([2]);
 
   await expectStatus(await deleteProcess(request, sameContentKey), 204, 'Deleting the process again');
   const retaggedKey = await deploy(request, waitingProcess(processId, 'changed', '1.0'));
-  const versions = await versionsOf(request, processId);
-  expect(
-    versions.map((version) => ({ key: version.key, versionTag: version.versionTag })),
+  await eventually(
+    async () => (await versionsOf(request, processId)).map((version) => ({ key: version.key, versionTag: version.versionTag })),
     'the version tag of a deleted version takes other content',
   ).toEqual([{ key: retaggedKey, versionTag: '1.0' }]);
 });

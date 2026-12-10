@@ -36,6 +36,7 @@ import {
   type GetProcessDefinitionsParams, type GetProcessDefinitionStatisticsParams,
 } from '@base/openapi';
 import { useProcessDefinitionActions } from '../hooks/useProcessDefinitionActions';
+import { useRefreshUntilShown } from '../hooks/useRefreshUntilShown';
 
 // Combined type for display: definition data + statistics
 interface ProcessDefinitionWithStats extends ProcessDefinitionSimple {
@@ -59,6 +60,13 @@ export const ProcessDefinitionsTab = ({ refreshKey = 0 }: ProcessDefinitionsTabP
     onlyLatest: 'true',
     search: '',
   });
+
+  const handleRefresh = useCallback(() => {
+    setInternalRefreshKey((k) => k + 1);
+  }, []);
+
+  const { refreshUntilShown, onRowsRead } = useRefreshUntilShown<ProcessDefinitionWithStats>(handleRefresh);
+  const { archiveProcess, deleteProcess } = useProcessDefinitionActions(refreshUntilShown);
 
   // Fetch process definitions and statistics in a single call, then merge
   const fetchData = useCallback(
@@ -138,6 +146,7 @@ export const ProcessDefinitionsTab = ({ refreshKey = 0 }: ProcessDefinitionsTabP
           };
           return { ...def, instanceCounts: stats.instanceCounts };
         });
+        onRowsRead(items);
 
         return {
           items,
@@ -149,15 +158,9 @@ export const ProcessDefinitionsTab = ({ refreshKey = 0 }: ProcessDefinitionsTabP
         return { items: [], totalCount: 0 };
       }
     },
-    // showError and t are stable refs — no other deps needed since all values come via params
-    [showError, t]
+    // showError, t and onRowsRead are stable refs — no other deps needed since all values come via params
+    [showError, t, onRowsRead]
   );
-
-  const handleRefresh = useCallback(() => {
-    setInternalRefreshKey((k) => k + 1);
-  }, []);
-
-  const { archiveProcess, deleteProcess } = useProcessDefinitionActions(handleRefresh);
 
   const handleMenuOpen = useCallback((event: React.MouseEvent<HTMLElement>, row: ProcessDefinitionWithStats) => {
     // The row itself opens the definition detail
