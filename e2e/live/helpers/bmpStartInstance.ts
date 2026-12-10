@@ -32,8 +32,10 @@ export async function startProcessInstance(
 
   if (variables !== undefined) {
     await dialog.locator('.monaco-editor').first().click();
-    // Control+a moves to the start of the line on macOS, where Meta+a selects all
-    await page.keyboard.press('ControlOrMeta+a');
+    // The Desktop Chrome device has a Windows user agent, so the editor selects
+    // all on Control+a on any OS. Meta+a, which ControlOrMeta+a is on macOS,
+    // selects nothing there.
+    await page.keyboard.press('Control+a');
     await page.keyboard.press('Delete');
     // inserted in one piece, so that the editor closes no bracket or quote of its own
     await page.keyboard.insertText(variables);
