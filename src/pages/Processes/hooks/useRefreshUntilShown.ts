@@ -38,12 +38,15 @@ export const useRefreshUntilShown = <T>(refresh: () => void) => {
     (rows: T[]) => {
       const pending = pendingRef.current;
       if (!pending) return;
+      // A read the table makes meanwhile, such as a manual refresh, can show
+      // the change before a retry is due: that retry could read a node which
+      // lags behind and bring the old rows back, so it is cancelled.
+      clearTimeout(retryTimerRef.current);
       if (pending.isShown(rows) || pending.retriesLeft === 0) {
         pendingRef.current = null;
         return;
       }
       pending.retriesLeft -= 1;
-      clearTimeout(retryTimerRef.current);
       retryTimerRef.current = setTimeout(refresh, RETRY_DELAY_MS);
     },
     [refresh]
