@@ -6,8 +6,18 @@ import { createUniqueProcessIdentity } from './processNaming.ts';
 // REST API calls around archiving and deleting a process, through the UI's /v1
 // proxy. The processes wait on a timer, so no job of theirs waits for a worker
 // in the shared environment.
+//
+// Deployments, starts, archivals and deletions go to the partition leader. Every
+// node answers reads from its own copy of the data, which applies a change a
+// moment after the leader answered the request that made it. A read which
+// follows a change therefore waits until it shows the change (`eventually`).
 
 export type ApiError = { code: string; message: string };
+
+/** Polls the read until the matcher accepts it, for as long as a node may lag behind the leader. */
+export function eventually<T>(read: () => Promise<T>, message: string) {
+  return expect.poll(read, { message, timeout: 10_000, intervals: [250, 500, 1_000] });
+}
 
 export type ProcessDefinition = {
   key: string;
@@ -134,12 +144,29 @@ export async function startInstance(api: APIRequestContext, start: InstanceStart
   return String(started.key);
 }
 
+/** Reads the process definition, once the node which answers holds it. */
 export async function definition(api: APIRequestContext, key: string): Promise<ProcessDefinition> {
-  return expectStatus<ProcessDefinition>(
-    await api.get(`/v1/process-definitions/${key}`),
-    200,
-    `Reading the process definition ${key}`,
-  );
+  return readOnceHeld<ProcessDefinition>(api, `/v1/process-definitions/${key}`, `Reading the process definition ${key}`);
+}
+
+/** When the process definition was archived, once the node which answers shows it archived. */
+export async function archivedAt(api: APIRequestContext, key: string): Promise<string> {
+  let read: string | undefined;
+  await eventually(async () => {
+    read = (await definition(api, key)).archivedAt;
+    return read;
+  }, `The process definition ${key} is archived`).toBeTruthy();
+  return read as string;
+}
+
+/** Expects the process definition to be deleted, once the node which answers has deleted it. */
+export async function expectDefinitionDeleted(api: APIRequestContext, key: string, action: string): Promise<void> {
+  let response!: APIResponse;
+  await eventually(async () => {
+    response = await api.get(`/v1/process-definitions/${key}`);
+    return response.status();
+  }, `${action}: wait until the node which answers has deleted it`).toBe(404);
+  await expectNotFound(response, action);
 }
 
 export async function versionsOf(api: APIRequestContext, processId: string): Promise<ProcessDefinition[]> {
@@ -158,12 +185,9 @@ export async function versionsOf(api: APIRequestContext, processId: string): Pro
   return page.items.map((version) => ({ ...version, key: String(version.key) }));
 }
 
+/** Reads the process instance, once the node which answers holds it. */
 export async function instance(api: APIRequestContext, key: string): Promise<ProcessInstance> {
-  const read = await expectStatus<ProcessInstance>(
-    await api.get(`/v1/process-instances/${key}`),
-    200,
-    `Reading the process instance ${key}`,
-  );
+  const read = await readOnceHeld<ProcessInstance>(api, `/v1/process-instances/${key}`, `Reading the process instance ${key}`);
   return { ...read, processDefinitionKey: String(read.processDefinitionKey) };
 }
 
@@ -175,7 +199,23 @@ export async function cancelIfActive(api: APIRequestContext, key: string): Promi
   if (await instanceState(api, key) !== 'active') {
     return;
   }
-  await expectStatus(await api.post(`/v1/process-instances/${key}/cancel`), 204, `Cancelling the process instance ${key}`);
+  const cancel = await api.post(`/v1/process-instances/${key}/cancel`);
+  if (cancel.status() === 409) {
+    // A node which lagged behind read it active; the leader has ended it already
+    await eventually(() => instanceState(api, key), `The process instance ${key} has ended`).not.toBe('active');
+    return;
+  }
+  await expectStatus(cancel, 204, `Cancelling the process instance ${key}`);
+}
+
+/** Reads the URL once the node which answers holds what it names, and expects 200. */
+async function readOnceHeld<T>(api: APIRequestContext, url: string, action: string): Promise<T> {
+  let response!: APIResponse;
+  await eventually(async () => {
+    response = await api.get(url);
+    return response.status();
+  }, `${action}: wait until the node which answers holds it`).not.toBe(404);
+  return expectStatus<T>(response, 200, action);
 }
 
 export async function expectStatus<T = unknown>(response: APIResponse, status: number, action: string): Promise<T> {
