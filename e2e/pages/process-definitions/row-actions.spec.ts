@@ -15,6 +15,10 @@ const FORKED_FLOW = 'forked-flow';
 // A process deployed during a test, with two versions and no instance
 const UNUSED_PROCESS = 'Unused_Process';
 const UNUSED_KEYS = ['3000000000000009101', '3000000000000009102'];
+// Processes deployed during a test, one more than a page holds, without instances
+const PAGED_PROCESS = 'Paged_Process';
+const PAGED_PROCESS_COUNT = 11;
+const PAGED_FIRST_KEY = '3000000000000009200';
 
 test.describe('Process definition row actions', () => {
   test('archives the process after confirmation', async ({ page }) => {
@@ -104,6 +108,42 @@ test.describe('Process definition row actions', () => {
 
     await expect(page.getByRole('alert').filter({ hasText: `Process ${UNUSED_PROCESS} deleted` })).toBeVisible();
     await expect(definitionRows(page, UNUSED_PROCESS)).toHaveCount(0);
+  });
+
+  test('shows the previous page once the only row of the last page is deleted', async ({ page }) => {
+    await openDefinitions(page, PAGED_PROCESS);
+    await page.evaluate(
+      ({ processId, count, firstKey }) => {
+        const definitions = (window as unknown as MockWindow).__mockProcessDefinitions;
+        for (let n = 1; n <= count; n += 1) {
+          const id = `${processId}_${String(n).padStart(2, '0')}`;
+          definitions.push({
+            ...definitions[0],
+            key: `${BigInt(firstKey) + BigInt(n)}`,
+            version: 1,
+            bpmnProcessId: id,
+            bpmnProcessName: id,
+            versionTag: undefined,
+          });
+        }
+      },
+      { processId: PAGED_PROCESS, count: PAGED_PROCESS_COUNT, firstKey: PAGED_FIRST_KEY },
+    );
+    await page.getByTestId('refresh-button').click();
+    const rows = page.getByTestId('process-definitions-table').locator('tbody tr');
+    await expect(rows).toHaveCount(10);
+
+    await page.getByRole('button', { name: 'Go to page 2' }).click();
+    const lastProcess = `${PAGED_PROCESS}_${PAGED_PROCESS_COUNT}`;
+    await expect(definitionRows(page, lastProcess)).toHaveCount(1);
+    await expect(rows).toHaveCount(1);
+    const dialog = await chooseRowAction(page, lastProcess, 'Delete');
+    await dialog.getByRole('button', { name: 'Delete' }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: `Process ${lastProcess} deleted` })).toBeVisible();
+    await expect(rows).toHaveCount(10);
+    await expect(page.getByRole('button', { name: 'page 1', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('button', { name: 'Go to page 2' })).toHaveCount(0);
   });
 });
 
