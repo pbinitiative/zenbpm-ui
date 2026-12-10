@@ -45,8 +45,8 @@ importers:
         specifier: 0.7.0
         version: 0.7.0(@bpmn-io/properties-panel@3.60.3)(bpmn-js-properties-panel@5.65.4(@bpmn-io/properties-panel@3.60.3)(bpmn-js@18.33.1)(camunda-bpmn-js-behaviors@1.18.0(bpmn-js@18.33.1)(camunda-bpmn-moddle@7.0.1)(zeebe-bpmn-moddle@1.16.0))(diagram-js@15.30.1))(bpmn-js@18.33.1)(bpmn-moddle@10.3.1)
       '@tanstack/react-query':
-        specifier: ^5.108.5
-        version: 5.108.5(@types/react@19.3.3)(react@19.3.1)
+        specifier: ^5.108.6
+        version: 5.108.6(@types/react@19.3.3)(react@19.3.1)
       axios:
         specifier: ^1.22.0
         version: 1.22.0
@@ -152,7 +152,7 @@ importers:
         version: 4.6.2
       orval:
         specifier: ^8.52.0
-        version: 8.52.0(@tanstack/react-query@5.108.5(@types/react@19.3.3)(react@19.3.1))(msw@3.0.9(@types/node@26.6.11)(graphql@16.14.2)(typescript@5.9.3)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(typedoc-plugin-markdown@4.12.0(typedoc@0.28.20(typescript@5.9.3)))(typedoc@0.28.20(typescript@5.9.3))(zod@4.4.3)
+        version: 8.52.0(@tanstack/react-query@5.108.6(@types/react@19.3.3)(react@19.3.1))(msw@3.0.9(@types/node@26.6.11)(graphql@16.14.2)(typescript@5.9.3)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(typedoc-plugin-markdown@4.12.0(typedoc@0.28.20(typescript@5.9.3)))(typedoc@0.28.20(typescript@5.9.3))(zod@4.4.3)
       storybook:
         specifier: ^10.6.10
         version: 10.6.10(@types/react@19.3.3)(react@19.3.1)
@@ -1675,11 +1675,11 @@ packages:
       typescript:
         optional: true
 
-  '@tanstack/query-core@5.108.5':
-    resolution: {integrity: sha512-jdRxvdXnM+BnmwRtKUjeSeML/Tqi/Nwe4tzMe9OtnQAZNGDe3fi2W2OeC3Tj1v77o5BtOEJQgjMKXVz+OOxKFQ==}
+  '@tanstack/query-core@5.108.6':
+    resolution: {integrity: sha512-HvF8gQzWHTd3rSQcY/0wa11qeeCXSd5AOiqzJGiE6tSnA81Y61/aEgt9j94FcBPscMNof+ViDnWPBCOOrxW2fw==}
 
-  '@tanstack/react-query@5.108.5':
-    resolution: {integrity: sha512-LdEDnALG7eaWKJ0qkkdU9RsT7DCsy4p4yepOsGbXETfiwI/mXQej3kwuFBQNDN5iJSC8gpmJB+JBI7nhCPooeg==}
+  '@tanstack/react-query@5.108.6':
+    resolution: {integrity: sha512-kPEd8Vx2KoF80G7PhIdTJ3FHGGLtg9lUgIH4E92HlxCCIit8sa3GuKejEo4V2jezU7ebv3rmRuKMinAYXz+jPA==}
     peerDependencies:
       '@types/react': ^18 || ^19
       react: ^18 || ^19
@@ -4671,12 +4671,12 @@ snapshots:
       - '@faker-js/faker'
       - '@modelcontextprotocol/server'
 
-  '@orval/query@8.52.0(@tanstack/react-query@5.108.5(@types/react@19.3.3)(react@19.3.1))':
+  '@orval/query@8.52.0(@tanstack/react-query@5.108.6(@types/react@19.3.3)(react@19.3.1))':
     dependencies:
       '@orval/core': 8.52.0
       '@orval/fetch': 8.52.0
     optionalDependencies:
-      '@tanstack/react-query': 5.108.5(@types/react@19.3.3)(react@19.3.1)
+      '@tanstack/react-query': 5.108.6(@types/react@19.3.3)(react@19.3.1)
     transitivePeerDependencies:
       - '@faker-js/faker'
       - '@modelcontextprotocol/server'
@@ -5176,11 +5176,11 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@tanstack/query-core@5.108.5': {}
+  '@tanstack/query-core@5.108.6': {}
 
-  '@tanstack/react-query@5.108.5(@types/react@19.3.3)(react@19.3.1)':
+  '@tanstack/react-query@5.108.6(@types/react@19.3.3)(react@19.3.1)':
     dependencies:
-      '@tanstack/query-core': 5.108.5
+      '@tanstack/query-core': 5.108.6
       react: 19.3.1
     optionalDependencies:
       '@types/react': 19.3.3
@@ -6556,7 +6556,7 @@ snapshots:
       type-check: 0.4.0
       word-wrap: 1.2.5
 
-  orval@8.52.0(@tanstack/react-query@5.108.5(@types/react@19.3.3)(react@19.3.1))(msw@3.0.9(@types/node@26.6.11)(graphql@16.14.2)(typescript@5.9.3)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(typedoc-plugin-markdown@4.12.0(typedoc@0.28.20(typescript@5.9.3)))(typedoc@0.28.20(typescript@5.9.3))(zod@4.4.3):
+  orval@8.52.0(@tanstack/react-query@5.108.6(@types/react@19.3.3)(react@19.3.1))(msw@3.0.9(@types/node@26.6.11)(graphql@16.14.2)(typescript@5.9.3)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(typedoc-plugin-markdown@4.12.0(typedoc@0.28.20(typescript@5.9.3)))(typedoc@0.28.20(typescript@5.9.3))(zod@4.4.3):
     dependencies:
       '@commander-js/extra-typings': 15.1.0(commander@15.1.0)
       '@orval/angular': 8.52.0
@@ -6568,7 +6568,7 @@ snapshots:
       '@orval/mcp': 8.52.0(zod@4.4.3)
       '@orval/mock': 8.52.0(msw@3.0.9(@types/node@26.6.11)(graphql@16.14.2)(typescript@5.9.3)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))
       '@orval/pinia-colada': 8.52.0
-      '@orval/query': 8.52.0(@tanstack/react-query@5.108.5(@types/react@19.3.3)(react@19.3.1))
+      '@orval/query': 8.52.0(@tanstack/react-query@5.108.6(@types/react@19.3.3)(react@19.3.1))
       '@orval/solid-start': 8.52.0
       '@orval/swr': 8.52.0
       '@orval/valibot': 8.52.0
