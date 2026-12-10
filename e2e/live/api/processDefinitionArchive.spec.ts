@@ -1,44 +1,30 @@
-import { randomUUID } from 'node:crypto';
-import { expect, test as base, type APIRequestContext, type APIResponse } from '@playwright/test';
-import JSONBigInt from 'json-bigint';
-import { createUniqueProcessIdentity } from '../helpers/processNaming.ts';
+import { expect } from '@playwright/test';
+import {
+  archiveProcess,
+  definition,
+  deleteProcess,
+  deploy,
+  expectConflict,
+  expectNotFound,
+  expectStatus,
+  instance,
+  instanceState,
+  postDeployment,
+  postInstance,
+  startInstance,
+  uniqueProcessId,
+  versionsOf,
+  waitingProcess,
+  test,
+} from '../helpers/archivableProcess.ts';
 
-// Archive and delete of a process through the REST API, which the UI offers no
-// action for yet. Both act on the whole process, every version of it. The
-// processes wait on a timer, so no job of theirs waits for a worker in the
-// shared environment.
-
-type ApiError = { code: string; message: string };
-
-type ProcessDefinition = {
-  key: string;
-  version: number;
-  bpmnProcessId: string;
-  versionTag?: string;
-  archivedAt?: string;
-};
-
-type ProcessInstance = { key: string; processDefinitionKey: string; state: string };
-
-type InstanceStart = { processDefinitionKey: string } | { bpmnProcessId: string };
-
-const jsonBigInt = JSONBigInt({ storeAsString: true });
-
-const test = base.extend<{ startedInstances: string[] }>({
-  // Every instance a test starts is cancelled after it while still active, so
-  // that a test which fails half-way leaves nothing running in the shared
-  // environment. A refused cancel fails the test.
-  startedInstances: async ({ request }, use) => {
-    const keys: string[] = [];
-    await use(keys);
-    for (const key of keys) {
-      await cancelIfActive(request, key);
-    }
-  },
-});
+// Archive and delete of a process through the REST API. Both act on the whole
+// process, every version of it. The row actions of the process definitions
+// table call the same endpoints; these specs check what the engine does beyond
+// what the table shows: refused starts, versions deployed again, invalid keys.
 
 test('archiving a process stops every version and cancels their instances', async ({ request, startedInstances }) => {
-  const processId = uniqueProcessId('archived');
+  const processId = uniqueProcessId('archived', 'api');
   const firstKey = await deploy(request, waitingProcess(processId, 'version 1'));
   const secondKey = await deploy(request, waitingProcess(processId, 'version 2'));
   startedInstances.push(await startInstance(request, { processDefinitionKey: firstKey }));
@@ -77,7 +63,7 @@ test('archiving a process stops every version and cancels their instances', asyn
 });
 
 test('a process without instances is deleted with every version', async ({ request }) => {
-  const processId = uniqueProcessId('deleted');
+  const processId = uniqueProcessId('deleted', 'api');
   const keys = [
     await deploy(request, waitingProcess(processId, 'version 1')),
     await deploy(request, waitingProcess(processId, 'version 2')),
@@ -93,7 +79,7 @@ test('a process without instances is deleted with every version', async ({ reque
 });
 
 test('a deleted process deployed again gets new versions', async ({ request }) => {
-  const processId = uniqueProcessId('redeployed');
+  const processId = uniqueProcessId('redeployed', 'api');
   const deletedKey = await deploy(request, waitingProcess(processId, 'version 1', '1.0'));
   await expectStatus(await deleteProcess(request, deletedKey), 204, 'Deleting the process');
 
@@ -120,134 +106,3 @@ test('archive and delete do not find an unknown key and refuse an invalid one', 
     await expectStatus(await deleteProcess(request, key), status, `Deleting the key ${key}`);
   }
 });
-
-function uniqueProcessId(baseName: string): string {
-  return createUniqueProcessIdentity(baseName, {
-    randomSuffix: randomUUID().slice(0, 8),
-    scope: 'api',
-  }).processId;
-}
-
-/**
- * A process whose instances wait an hour on a timer; label tells versions of
- * the same process apart, and versionTag, where given, is the version tag.
- */
-function waitingProcess(processId: string, label: string, versionTag?: string): string {
-  const extension = versionTag
-    ? `<bpmn:extensionElements><zenbpm:versionTag value="${versionTag}" /></bpmn:extensionElements>`
-    : '';
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:zenbpm="http://zenbpm.pbinitiative.org/1.0" id="definitions_${processId}" targetNamespace="http://bpmn.io/schema/bpmn">
-  <bpmn:process id="${processId}" name="${processId} ${label}" isExecutable="true">${extension}
-    <bpmn:startEvent id="start"><bpmn:outgoing>to_wait</bpmn:outgoing></bpmn:startEvent>
-    <bpmn:intermediateCatchEvent id="wait">
-      <bpmn:incoming>to_wait</bpmn:incoming>
-      <bpmn:outgoing>to_end</bpmn:outgoing>
-      <bpmn:timerEventDefinition><bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT1H</bpmn:timeDuration></bpmn:timerEventDefinition>
-    </bpmn:intermediateCatchEvent>
-    <bpmn:endEvent id="end"><bpmn:incoming>to_end</bpmn:incoming></bpmn:endEvent>
-    <bpmn:sequenceFlow id="to_wait" sourceRef="start" targetRef="wait" />
-    <bpmn:sequenceFlow id="to_end" sourceRef="wait" targetRef="end" />
-  </bpmn:process>
-</bpmn:definitions>`;
-}
-
-function postDeployment(api: APIRequestContext, xml: string): Promise<APIResponse> {
-  return api.post('/v1/process-definitions', {
-    data: Buffer.from(xml),
-    headers: { 'content-type': 'application/octet-stream' },
-  });
-}
-
-async function deploy(api: APIRequestContext, xml: string): Promise<string> {
-  const deployed = await expectStatus<{ processDefinitionKey: string }>(
-    await postDeployment(api, xml),
-    201,
-    'Deploying a new version',
-  );
-  return String(deployed.processDefinitionKey);
-}
-
-function archiveProcess(api: APIRequestContext, key: string): Promise<APIResponse> {
-  return api.post(`/v1/process-definitions/${key}/archive`);
-}
-
-function deleteProcess(api: APIRequestContext, key: string): Promise<APIResponse> {
-  return api.delete(`/v1/process-definitions/${key}`);
-}
-
-function postInstance(api: APIRequestContext, start: InstanceStart): Promise<APIResponse> {
-  // A key is spliced in as a JSON number so that it keeps its int64 precision.
-  const body = 'processDefinitionKey' in start
-    ? `{"processDefinitionKey":${start.processDefinitionKey}}`
-    : JSON.stringify(start);
-  return api.post('/v1/process-instances', {
-    data: body,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
-async function startInstance(api: APIRequestContext, start: InstanceStart): Promise<string> {
-  const started = await expectStatus<ProcessInstance>(await postInstance(api, start), 201, 'Starting an instance');
-  return String(started.key);
-}
-
-async function definition(api: APIRequestContext, key: string): Promise<ProcessDefinition> {
-  return expectStatus<ProcessDefinition>(
-    await api.get(`/v1/process-definitions/${key}`),
-    200,
-    `Reading the process definition ${key}`,
-  );
-}
-
-async function versionsOf(api: APIRequestContext, processId: string): Promise<ProcessDefinition[]> {
-  const query = new URLSearchParams({
-    bpmnProcessId: processId,
-    onlyLatest: 'false',
-    sortBy: 'version',
-    sortOrder: 'asc',
-    size: '10',
-  });
-  const page = await expectStatus<{ items: ProcessDefinition[] }>(
-    await api.get(`/v1/process-definitions?${query.toString()}`),
-    200,
-    `Listing the versions of ${processId}`,
-  );
-  return page.items.map((version) => ({ ...version, key: String(version.key) }));
-}
-
-async function instance(api: APIRequestContext, key: string): Promise<ProcessInstance> {
-  const read = await expectStatus<ProcessInstance>(
-    await api.get(`/v1/process-instances/${key}`),
-    200,
-    `Reading the process instance ${key}`,
-  );
-  return { ...read, processDefinitionKey: String(read.processDefinitionKey) };
-}
-
-async function instanceState(api: APIRequestContext, key: string): Promise<string> {
-  return (await instance(api, key)).state;
-}
-
-async function cancelIfActive(api: APIRequestContext, key: string): Promise<void> {
-  if (await instanceState(api, key) !== 'active') {
-    return;
-  }
-  await expectStatus(await api.post(`/v1/process-instances/${key}/cancel`), 204, `Cancelling the process instance ${key}`);
-}
-
-async function expectStatus<T = unknown>(response: APIResponse, status: number, action: string): Promise<T> {
-  const body = await response.text();
-  expect(response.status(), `${action} answered ${response.status()}: ${body}`).toBe(status);
-  return (body ? jsonBigInt.parse(body) : undefined) as T;
-}
-
-async function expectConflict(response: APIResponse, action: string): Promise<void> {
-  const error = await expectStatus<ApiError>(response, 409, action);
-  expect(error.code).toBe('CONFLICT');
-}
-
-async function expectNotFound(response: APIResponse, action: string): Promise<void> {
-  const error = await expectStatus<ApiError>(response, 404, action);
-  expect(error.code).toBe('NOT_FOUND');
-}

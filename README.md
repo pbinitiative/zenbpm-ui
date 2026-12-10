@@ -122,8 +122,11 @@ variables. Because this mutates the target environment, do not point the live
 suite at production.
 
 The specs in `e2e/live/api` call the REST API of the target through the UI's
-`/v1` proxy, without the UI, for features the UI offers no action for yet, such
-as archiving and deleting a process. They need a backend with those endpoints.
+`/v1` proxy, without the UI, to check what the engine does beyond what the UI
+shows, such as the starts an archived process refuses. They need a backend with
+those endpoints, as does `e2e/live/processes/processArchiveDelete.spec.ts`,
+which archives and deletes processes from the row menu of the process
+definitions table.
 
 ### Build metadata
 
