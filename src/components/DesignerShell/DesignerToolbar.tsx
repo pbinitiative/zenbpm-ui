@@ -76,7 +76,7 @@ export const DesignerToolbar = ({
       }}
     >
       {/* Left side - Mode toggle */}
-      <ToggleButtonGroup value={editorMode} exclusive onChange={onModeChange} size="small">
+      <ToggleButtonGroup value={editorMode} exclusive onChange={onModeChange} disabled={deploying} size="small">
         <ToggleButton value="diagram" sx={{ px: 1.5 }}>
           {diagramModeIcon}
           {diagramModeLabel ?? t('designer:modes.diagram')}

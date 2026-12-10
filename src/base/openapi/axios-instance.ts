@@ -44,16 +44,20 @@ AXIOS_INSTANCE.interceptors.response.use(
 // Set up auth interceptor (no-op when VITE_AUTH_ENABLED !== 'true')
 setupAuthInterceptor(AXIOS_INSTANCE);
 
-export const customInstance = <T>(
+/**
+ * Sends the request through `AXIOS_INSTANCE` and gives the promise of its
+ * response a `cancel` method, as react-query expects of the mutators.
+ */
+const cancellableRequest = <T>(
   config: AxiosRequestConfig,
   options?: AxiosRequestConfig
-): Promise<T> => {
+): Promise<AxiosResponse<T>> => {
   const source = axios.CancelToken.source();
-  const promise = AXIOS_INSTANCE({
+  const promise = AXIOS_INSTANCE<T>({
     ...config,
     ...options,
     cancelToken: source.token,
-  }).then(({ data }: AxiosResponse<T>) => data);
+  });
 
   // @ts-expect-error - cancel is added to promise
   promise.cancel = () => {
@@ -61,4 +65,38 @@ export const customInstance = <T>(
   };
 
   return promise;
+};
+
+/** Carries the `cancel` method of a request over to a promise derived from it */
+const keepCancel = <T>(request: Promise<unknown>, derived: Promise<T>): Promise<T> => {
+  // @ts-expect-error - cancel is added to promise
+  derived.cancel = (request as { cancel: () => void }).cancel;
+  return derived;
+};
+
+export const customInstance = <T>(
+  config: AxiosRequestConfig,
+  options?: AxiosRequestConfig
+): Promise<T> => {
+  const request = cancellableRequest<T>(config, options);
+  return keepCancel(request, request.then(({ data }) => data));
+};
+
+/** A response body together with its HTTP status. */
+export interface ResponseWithStatus<T> {
+  data: T;
+  status: number;
+}
+
+/**
+ * Like `customInstance`, but resolves the status along with the body, for the
+ * operations whose 2xx statuses mean different things (orval.config.mjs names
+ * them). Error statuses still reject.
+ */
+export const customInstanceWithStatus = <T>(
+  config: AxiosRequestConfig,
+  options?: AxiosRequestConfig
+): Promise<ResponseWithStatus<T>> => {
+  const request = cancellableRequest<T>(config, options);
+  return keepCancel(request, request.then(({ data, status }) => ({ data, status })));
 };

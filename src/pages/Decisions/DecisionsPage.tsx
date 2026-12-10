@@ -10,7 +10,8 @@ import { PageHeader } from '@components/PageHeader';
 import { SubTabs, type SubTab } from '@components/SubTabs';
 import { DecisionDefinitionsTab } from './tabs/DecisionDefinitionsTab';
 import { DecisionInstancesTab } from './tabs/DecisionInstancesTab';
-import { createDmnResourceDefinition } from '@base/openapi';
+import { deployDmnResourceDefinition } from '@base/openapi';
+import { useDmnDeploymentMessage } from '@base/hooks/useDmnDeploymentMessage';
 
 type TabValue = 'definitions' | 'instances';
 
@@ -21,6 +22,7 @@ export const DecisionsPage = () => {
   const { tab } = useParams<{ tab?: string }>();
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const deploymentMessage = useDmnDeploymentMessage();
 
   // Shared state
   const [refreshKey, setRefreshKey] = useState(0);
@@ -28,7 +30,7 @@ export const DecisionsPage = () => {
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
-    severity: 'success' | 'error';
+    severity: 'success' | 'info' | 'error';
   }>({ open: false, message: '', severity: 'success' });
 
   // Determine active tab from URL, default to 'definitions'
@@ -68,12 +70,8 @@ export const DecisionsPage = () => {
 
     setUploading(true);
     try {
-      await createDmnResourceDefinition(file);
-      setSnackbar({
-        open: true,
-        message: t('decisions:messages.uploadSuccess'),
-        severity: 'success',
-      });
+      const result = await deployDmnResourceDefinition(file);
+      setSnackbar({ open: true, ...deploymentMessage(result) });
       // Refresh the list
       setRefreshKey((k) => k + 1);
     } catch (err) {
@@ -88,7 +86,7 @@ export const DecisionsPage = () => {
       // Reset input
       event.target.value = '';
     }
-  }, [t]);
+  }, [t, deploymentMessage]);
 
   const handleDesignDecision = useCallback(() => {
     void navigate('/designer/decision');
@@ -141,6 +139,7 @@ export const DecisionsPage = () => {
         accept=".dmn,.xml"
         onChange={handleFileUpload}
         sx={{ display: 'none' }}
+        data-testid="upload-file-input"
       />
 
       <PageHeader title={t('decisions:title')} />
@@ -166,6 +165,7 @@ export const DecisionsPage = () => {
           onClose={() => setSnackbar({ ...snackbar, open: false })}
           severity={snackbar.severity}
           sx={{ width: '100%' }}
+          data-testid="upload-snackbar"
         >
           {snackbar.message}
         </Alert>

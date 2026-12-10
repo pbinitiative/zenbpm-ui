@@ -24,6 +24,16 @@ export default defineConfig({
         query: {
           useQuery: true,
         },
+        operations: {
+          // 201 deploys a new version, 200 reuses the unchanged one: callers
+          // need the status, so this operation resolves { data, status }.
+          createDmnResourceDefinition: {
+            mutator: {
+              path: './src/base/openapi/axios-instance.ts',
+              name: 'customInstanceWithStatus',
+            },
+          },
+        },
       },
     },
   },
