@@ -18,6 +18,30 @@ if (typeof window !== 'undefined') {
     processDefinitions;
 }
 
+// A node of a cluster reads from its own copy of the data, which applies a
+// change a moment after the partition leader answered the request that made
+// it. A test sets how many listings after the next archival or deletion still
+// show the process definitions as they were before it.
+const readLag = { listingsBehindNextChange: 0 };
+let definitionsBeforeChange: typeof processDefinitions = [];
+let listingsBehindLeft = 0;
+
+if (typeof window !== 'undefined') {
+  (window as unknown as { __mockProcessDefinitionReadLag: typeof readLag }).__mockProcessDefinitionReadLag = readLag;
+}
+
+function rememberDefinitionsBeforeChange() {
+  definitionsBeforeChange = processDefinitions.map((d) => ({ ...d }));
+  listingsBehindLeft = readLag.listingsBehindNextChange;
+  readLag.listingsBehindNextChange = 0;
+}
+
+function definitionsToList() {
+  if (listingsBehindLeft === 0) return processDefinitions;
+  listingsBehindLeft -= 1;
+  return definitionsBeforeChange;
+}
+
 function notFound(processDefinitionKey: string) {
   return HttpResponse.json(
     {
@@ -147,7 +171,7 @@ export const processDefinitionHandlers = [
       const sortOrder = url.searchParams.get('sortOrder');
 
       // Filter by bpmnProcessId if specified
-      let filteredDefinitions = [...processDefinitions];
+      let filteredDefinitions = [...definitionsToList()];
       if (bpmnProcessId) {
         filteredDefinitions = filteredDefinitions.filter(
           (d) => d.bpmnProcessId === bpmnProcessId
@@ -345,6 +369,7 @@ export const processDefinitionHandlers = [
       const versions = versionsOfProcessOf(processDefinitionKey);
       if (versions.length === 0) return notFound(processDefinitionKey);
 
+      rememberDefinitionsBeforeChange();
       // Archiving again keeps the moment of the first archival
       const archivedAt = new Date().toISOString();
       const versionKeys = new Set(versions.map((d) => d.key));
@@ -379,6 +404,7 @@ export const processDefinitionHandlers = [
         );
       }
 
+      rememberDefinitionsBeforeChange();
       // Removed in place: the tests hold the same array
       for (let i = processDefinitions.length - 1; i >= 0; i -= 1) {
         if (versions.includes(processDefinitions[i])) processDefinitions.splice(i, 1);

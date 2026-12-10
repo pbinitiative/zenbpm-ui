@@ -8,7 +8,10 @@ import { responseTo, waitForUrlFilters } from '../../fixtures/table-filters';
  */
 
 // `src/mocks/handlers/processDefinitions.ts` exposes its data to the tests
-type MockWindow = { __mockProcessDefinitions: MockProcessDefinition[] };
+type MockWindow = {
+  __mockProcessDefinitions: MockProcessDefinition[];
+  __mockProcessDefinitionReadLag: { listingsBehindNextChange: number };
+};
 
 // The mock process `forked-flow` has an active instance
 const FORKED_FLOW = 'forked-flow';
@@ -77,25 +80,33 @@ test.describe('Process definition row actions', () => {
     await expect(definitionRows(page, FORKED_FLOW)).toHaveCount(1);
   });
 
+  test('shows the archived process although the first reads after archiving are behind', async ({ page }) => {
+    await openDefinitions(page, FORKED_FLOW);
+    await lagListingsBehindNextChange(page, 2);
+
+    const dialog = await chooseRowAction(page, FORKED_FLOW, 'Archive');
+    await dialog.getByRole('button', { name: 'Archive' }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: `Process ${FORKED_FLOW} archived` })).toBeVisible();
+    await expect(definitionRows(page, FORKED_FLOW).getByTestId('process-archived-chip')).toHaveText('Archived');
+  });
+
+  test('removes the deleted process although the first reads after deleting are behind', async ({ page }) => {
+    await openDefinitions(page, UNUSED_PROCESS);
+    await addVersions(page, UNUSED_PROCESS, UNUSED_KEYS.slice(0, 1));
+    await expect(definitionRows(page, UNUSED_PROCESS)).toHaveCount(1);
+    await lagListingsBehindNextChange(page, 2);
+
+    const dialog = await chooseRowAction(page, UNUSED_PROCESS, 'Delete');
+    await dialog.getByRole('button', { name: 'Delete' }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: `Process ${UNUSED_PROCESS} deleted` })).toBeVisible();
+    await expect(definitionRows(page, UNUSED_PROCESS)).toHaveCount(0);
+  });
+
   test('deletes a process without instances with every version', async ({ page }) => {
     await openDefinitions(page, UNUSED_PROCESS, { onlyLatest: false });
-    await page.evaluate(
-      ({ processId, keys }) => {
-        const definitions = (window as unknown as MockWindow).__mockProcessDefinitions;
-        keys.forEach((key, index) => {
-          definitions.push({
-            ...definitions[0],
-            key,
-            version: index + 1,
-            bpmnProcessId: processId,
-            bpmnProcessName: processId,
-            versionTag: undefined,
-          });
-        });
-      },
-      { processId: UNUSED_PROCESS, keys: UNUSED_KEYS },
-    );
-    await page.getByTestId('refresh-button').click();
+    await addVersions(page, UNUSED_PROCESS, UNUSED_KEYS);
     await expect(definitionRows(page, UNUSED_PROCESS)).toHaveCount(2);
 
     // Picked on the first version, it deletes the second one too
@@ -160,6 +171,37 @@ async function openDefinitions(page: Page, processId: string, { onlyLatest = tru
   await table.getByLabel('Search', { exact: true }).fill(processId);
   await filtered;
   await waitForUrlFilters(page, { search: processId });
+}
+
+/** Deploys versions of the process in the mocks, one for each key, and reads the table again. */
+async function addVersions(page: Page, processId: string, keys: string[]) {
+  await page.evaluate(
+    ({ processId, keys }) => {
+      const definitions = (window as unknown as MockWindow).__mockProcessDefinitions;
+      keys.forEach((key, index) => {
+        definitions.push({
+          ...definitions[0],
+          key,
+          version: index + 1,
+          bpmnProcessId: processId,
+          bpmnProcessName: processId,
+          versionTag: undefined,
+        });
+      });
+    },
+    { processId, keys },
+  );
+  await page.getByTestId('refresh-button').click();
+}
+
+/**
+ * Makes the mocks answer as a node which has not applied the next archival or
+ * deletion yet: that many listings after it still show the definitions as before.
+ */
+async function lagListingsBehindNextChange(page: Page, listings: number) {
+  await page.evaluate((listings) => {
+    (window as unknown as MockWindow).__mockProcessDefinitionReadLag.listingsBehindNextChange = listings;
+  }, listings);
 }
 
 function definitionRows(page: Page, processId: string): Locator {
