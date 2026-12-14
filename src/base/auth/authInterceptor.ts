@@ -32,17 +32,21 @@ export const setupAuthInterceptor = (axiosInstance: AxiosInstance): void => {
       if (error.response?.status === 401 && originalRequest && !originalRequest._authRetry) {
         originalRequest._authRetry = true;
 
+        let user: Awaited<ReturnType<typeof userManager.signinSilent>>;
         try {
-          const user = await userManager.signinSilent();
-          if (user?.access_token) {
-            originalRequest.headers.Authorization = `Bearer ${user.access_token}`;
-            return await axiosInstance(originalRequest);
-          }
+          user = await userManager.signinSilent();
         } catch {
           // Silent renew failed, redirect to login
           await userManager.signinRedirect({
             state: { returnUrl: window.location.pathname + window.location.search },
           });
+          return Promise.reject(error);
+        }
+        if (user?.access_token) {
+          // Outside the try: a retry which fails (cancelled, 404, ...) is the
+          // request's own failure, not a failed renewal, so it must not log out
+          originalRequest.headers.Authorization = `Bearer ${user.access_token}`;
+          return axiosInstance(originalRequest);
         }
       }
 

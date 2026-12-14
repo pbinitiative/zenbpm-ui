@@ -51,7 +51,10 @@
     "editDefinition": "Open In Editor"
   },
   "messages": {
-    "uploadSuccess": "DMN definition deployed successfully",
+    "deployCreated": "DMN definition deployed as version {{version}}",
+    "deployCreatedKeyOnly": "DMN definition deployed (key {{key}})",
+    "deployUnchanged": "DMN definition is unchanged; using existing version {{version}}",
+    "deployUnchangedKeyOnly": "DMN definition is unchanged; using existing definition (key {{key}})",
     "uploadFailed": "Failed to deploy DMN definition"
   }
 }

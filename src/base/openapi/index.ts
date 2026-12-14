@@ -15,5 +15,8 @@ export * from './generated-api/migration/migration';
 export * from './generated-api/dmn-resource-definition/dmn-resource-definition';
 export * from './generated-api/decision-instance/decision-instance';
 
+// Deployments whose outcome depends on the response status
+export * from './dmnDeployment';
+
 // Axios instance for custom requests
-export { AXIOS_INSTANCE, customInstance } from './axios-instance';
+export { AXIOS_INSTANCE, customInstance, customInstanceWithStatus, type ResponseWithStatus } from './axios-instance';

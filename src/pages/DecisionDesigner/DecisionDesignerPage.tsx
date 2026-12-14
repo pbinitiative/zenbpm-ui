@@ -14,6 +14,7 @@ export const DecisionDesignerPage = () => {
     loadingDefinition,
     deploying,
     initialXml,
+    savedXml,
     editorMode,
     xmlContent,
     snackbar,
@@ -53,7 +54,7 @@ export const DecisionDesignerPage = () => {
       xmlEditor={<XmlEditor value={xmlContent} onChange={setXmlContent} height="100%" />}
       hasUnsavedChanges={hasUnsavedChanges}
       setHasUnsavedChanges={setHasUnsavedChanges}
-      initialXml={initialXml}
+      initialXml={savedXml}
       xmlContent={xmlContent}
     />
   );

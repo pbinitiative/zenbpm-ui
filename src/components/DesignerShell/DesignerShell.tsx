@@ -56,6 +56,7 @@ export interface DesignerShellProps {
   /** When true, warn before leaving page due to unsaved changes */
   hasUnsavedChanges?: boolean;
   setHasUnsavedChanges: (hasUnsavedChanges: boolean) => void;
+  /** The saved XML: content which differs from it is unsaved */
   initialXml: string | undefined;
   xmlContent: string;
 }
@@ -193,7 +194,12 @@ export const DesignerShell = ({
         onClose={onCloseSnackbar}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
       >
-        <Alert onClose={onCloseSnackbar} severity={snackbar.severity} sx={{ width: '100%' }}>
+        <Alert
+          onClose={onCloseSnackbar}
+          severity={snackbar.severity}
+          sx={{ width: '100%' }}
+          data-testid={`${designerPrefix}-snackbar`}
+        >
           {snackbar.message}
           {snackbar.link && <Box component="span" ml=".3em"><Link to={snackbar.link.url}>{snackbar.link.text}</Link></Box>}
         </Alert>
